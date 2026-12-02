@@ -4131,10 +4131,11 @@ const anchorISO = getScheduleAnchorIso(b);
 
         // ===== COMPACT ROW =====
         if (viewMode === "compact") {
-          const chips = [
-            overdue.overdue ? `<span style="font-size:9px;background:rgba(239,68,68,0.15);color:var(--danger);padding:1px 6px;border-radius:20px;font-weight:700;white-space:nowrap">OVERDUE ${overdue.daysLate}d</span>` : '',
-            showNearingDue ? `<span style="font-size:9px;background:rgba(245,158,11,0.15);color:var(--warn);padding:1px 6px;border-radius:20px;font-weight:600;white-space:nowrap">${daysSince}d</span>` : '',
-          ].filter(Boolean).join('');
+          // Status tag moves OFF line 1 so even the longest names get the full
+          // first line. Overdue shows in red, "nearing due" in warn yellow.
+          const statusTag = overdue.overdue
+            ? ` · <span style="color:var(--danger);font-weight:700">${overdue.daysLate}d late</span>`
+            : (showNearingDue ? ` · <span style="color:var(--warn);font-weight:600">${daysSince}d since</span>` : '');
 
           // Right side swaps depending on mode: selection → a "+Wn" chip label; normal → amount + quick-tick button.
           let rightSide;
@@ -4157,11 +4158,11 @@ const anchorISO = getScheduleAnchorIso(b);
                 </div>
               ` : ''}
               <div style="flex:1;min-width:0;overflow:hidden">
-                <div style="font-size:14px;font-weight:600;display:flex;align-items:center;gap:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
-                  <span style="color:var(--text-dim);font-size:12px;font-weight:500">${idx + 1}.</span><span style="overflow:hidden;text-overflow:ellipsis">${b.name}</span>${chips}
+                <div style="font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+                  <span style="color:var(--text-dim);font-size:12px;font-weight:500">${idx + 1}.</span> ${b.name}
                 </div>
                 <div style="font-size:11px;color:var(--text-dim);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
-                  ${fmtCompactRate(plan.weekly)}/${slotWord(b)} · ${paid}/${plan.weeks} · Ends ${fmtShortDate(expectedEnd.toISOString())}
+                  ${fmtCompactRate(plan.weekly)}/${slotWord(b)} · ${paid}/${plan.weeks} · Ends ${fmtShortDate(expectedEnd.toISOString())}${statusTag}
                 </div>
               </div>
               <div style="display:flex;align-items:center;flex-shrink:0">${rightSide}</div>
