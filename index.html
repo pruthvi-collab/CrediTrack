@@ -1155,6 +1155,30 @@
     function goProfit() { currentView = "profit"; render(); }
     function goProjections() { currentView = "projections"; render(); }
     function goBackups() { currentView = "backups"; render(); }
+    function goWithdrawPlanner() { currentView = "withdrawplanner"; render(); }
+
+    // ===== WITHDRAWAL PLANNER state =====
+    // User sets current wallet + monthly target + renewal scenario; the planner
+    // finds the earliest month-start day on which withdrawing the target every
+    // month leaves wallet ≥ 0 across the next 24 months.
+    let withdrawPlannerState = {
+      wallet: 0,         // starting wallet balance (can be negative)
+      target: 250000,    // monthly withdrawal target
+      scenario: "ontime" // "ontime" | "early"
+    };
+    try {
+      const saved = JSON.parse(localStorage.getItem("creditrack-withdraw-planner") || "{}");
+      if (saved && typeof saved === "object") {
+        if (typeof saved.wallet === "number") withdrawPlannerState.wallet = saved.wallet;
+        if (typeof saved.target === "number" && saved.target > 0) withdrawPlannerState.target = saved.target;
+        if (saved.scenario === "ontime" || saved.scenario === "early") withdrawPlannerState.scenario = saved.scenario;
+      }
+    } catch (e) {}
+    function setWithdrawPlanner(key, value) {
+      withdrawPlannerState[key] = value;
+      try { localStorage.setItem("creditrack-withdraw-planner", JSON.stringify(withdrawPlannerState)); } catch (e) {}
+      render();
+    }
 
     // ===== BACKUP HISTORY =====
     // ===== AUTO-BACKUP =====
@@ -1722,6 +1746,7 @@
       if (currentView === "inflowproj") { cashForecastTab = "inflow"; return renderCashForecast(app); }
       if (currentView === "renewaloutflow") { cashForecastTab = "outflow"; return renderCashForecast(app); }
       if (currentView === "projections") return renderProjections(app);
+      if (currentView === "withdrawplanner") return renderWithdrawalPlanner(app);
       if (currentView === "archive") return renderArchive(app);
       if (currentView === "profit") return renderProfit(app);
       if (currentView === "backups") return renderBackups(app);
@@ -1841,6 +1866,18 @@
                 <div style="flex:1">
                   <div style="font-size:16px;font-weight:600;color:var(--text)">Projections</div>
                   <div style="font-size:12px;color:var(--text-dim);margin-top:2px">12-month profit forecast + break-even date</div>
+                </div>
+                <span style="color:var(--text-dim);font-size:18px">›</span>
+              </div>
+            </div>
+            <div class="card" onclick="goWithdrawPlanner()">
+              <div style="display:flex;align-items:center;gap:14px">
+                <div class="menu-icon" style="background:rgba(34,211,167,0.15);color:var(--accent)">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                </div>
+                <div style="flex:1">
+                  <div style="font-size:16px;font-weight:600;color:var(--text)">Withdrawal Planner</div>
+                  <div style="font-size:12px;color:var(--text-dim);margin-top:2px">When can I safely start pulling out ₹ per month</div>
                 </div>
                 <span style="color:var(--text-dim);font-size:18px">›</span>
               </div>
@@ -4110,6 +4147,298 @@ const anchorISO = getScheduleAnchorIso(b);
           </div>
         </div>`;
 
+      app.innerHTML = html;
+    }
+
+    // ===== WITHDRAWAL PLANNER =====
+    // Build dailyIn[] / dailyOut[] arrays from today for ~3 years, under the
+    // chosen renewal scenario. "ontime" = full plan.weeks per cycle, "early" =
+    // each cycle shortened by 1 week (inflows compressed, cycle gap shorter).
+    function buildWithdrawalCashflow(scenario) {
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const END = new Date(today);
+      END.setDate(END.getDate() + 3 * 365);
+      const msDay = 86400000;
+      const nDays = Math.round((END - today) / msDay);
+      const dailyIn = new Array(nDays + 10).fill(0);
+      const dailyOut = new Array(nDays + 10).fill(0);
+      const active = borrowers.filter(b => !b.weeks.every(isWeekPaid));
+      const early = (scenario === "early");
+
+      active.forEach(b => {
+        const plan = getPlan(b);
+        if (!plan || plan.weeks <= 0) return;
+        const interval = slotIntervalDays(b);
+        const anchorIso = getScheduleAnchorIso(b);
+        const anchor = new Date(anchorIso); anchor.setHours(0, 0, 0, 0);
+        const paidSlots = b.weeks.filter(isWeekPaid).length;
+        const normalTotal = plan.weeklyAmounts
+          ? plan.weeklyAmounts.reduce((a, x) => a + x, 0)
+          : plan.weekly * plan.weeks;
+        const paidAmount = b.weeks.slice(0, paidSlots).reduce((a, _, i) => a + getBorrowerWeekAmount(b, i), 0);
+        const remaining = normalTotal - paidAmount;
+
+        // ---- Current cycle ----
+        if (early) {
+          const lastEarlySlot = plan.weeks - 2;
+          let regPaid = 0;
+          for (let i = paidSlots; i < lastEarlySlot; i++) {
+            const due = new Date(anchor.getTime() + i * interval * msDay);
+            if (due >= END) break;
+            const pay = due < today ? new Date(today) : due;
+            const di = Math.floor((pay - today) / msDay);
+            if (di >= 0 && di < dailyIn.length) dailyIn[di] += plan.weekly;
+            regPaid += plan.weekly;
+          }
+          if (lastEarlySlot >= paidSlots) {
+            const due = new Date(anchor.getTime() + lastEarlySlot * interval * msDay);
+            if (due < END) {
+              const pay = due < today ? new Date(today) : due;
+              const di = Math.floor((pay - today) / msDay);
+              const lump = remaining - regPaid;
+              if (di >= 0 && di < dailyIn.length) dailyIn[di] += lump;
+            }
+          }
+        } else {
+          for (let i = paidSlots; i < plan.weeks; i++) {
+            const due = new Date(anchor.getTime() + i * interval * msDay);
+            if (due >= END) break;
+            const pay = due < today ? new Date(today) : due;
+            const di = Math.floor((pay - today) / msDay);
+            if (di >= 0 && di < dailyIn.length) dailyIn[di] += getBorrowerWeekAmount(b, i);
+          }
+        }
+
+        // ---- Future cycles ----
+        const cycWeeks = early ? plan.weeks - 1 : plan.weeks;
+        const currentLast = new Date(anchor.getTime() + (cycWeeks - 1) * interval * msDay);
+        let cs = new Date(Math.max(currentLast.getTime(), today.getTime() - msDay) + msDay);
+        let safety = 60; // bound cycles per borrower
+        while (cs < END && safety-- > 0) {
+          const oi = Math.floor((cs - today) / msDay);
+          if (oi >= 0 && oi < dailyOut.length) dailyOut[oi] += plan.principal;
+          if (early) {
+            const lastSlot = plan.weeks - 2;
+            let regSum = 0;
+            for (let i = 0; i < lastSlot; i++) {
+              const due = new Date(cs.getTime() + (i + 1) * interval * msDay);
+              if (due >= END) break;
+              const di = Math.floor((due - today) / msDay);
+              if (di >= 0 && di < dailyIn.length) dailyIn[di] += plan.weekly;
+              regSum += plan.weekly;
+            }
+            const dueLump = new Date(cs.getTime() + (lastSlot + 1) * interval * msDay);
+            if (dueLump < END) {
+              const di = Math.floor((dueLump - today) / msDay);
+              const lump = normalTotal - regSum;
+              if (di >= 0 && di < dailyIn.length) dailyIn[di] += lump;
+            }
+          } else {
+            for (let i = 0; i < plan.weeks; i++) {
+              const due = new Date(cs.getTime() + (i + 1) * interval * msDay);
+              if (due >= END) break;
+              const di = Math.floor((due - today) / msDay);
+              if (di >= 0 && di < dailyIn.length) {
+                const slotAmt = plan.weeklyAmounts ? (plan.weeklyAmounts[i] ?? plan.weekly) : plan.weekly;
+                dailyIn[di] += slotAmt;
+              }
+            }
+          }
+          cs = new Date(cs.getTime() + (cycWeeks * interval + 1) * msDay);
+        }
+      });
+
+      return { today, dailyIn, dailyOut, nDays, msDay };
+    }
+
+    // Lowest wallet seen during a 24-month simulation after we start withdrawing
+    // `target` on the same day-of-month every month beginning `startDayIdx`
+    // days from today. Returns -Infinity if the start is in the past relative to
+    // `today`.
+    function simulateWithdrawal(startDayIdx, wallet0, target, cashflow) {
+      const { today, dailyIn, dailyOut, nDays, msDay } = cashflow;
+      const startDate = new Date(today.getTime() + startDayIdx * msDay);
+      const startDay = startDate.getDate();
+      let wallet = wallet0;
+      let lowest = Infinity;
+      const endDayIdx = Math.min(nDays, startDayIdx + 24 * 31);
+      for (let d = 0; d < endDayIdx; d++) {
+        const dt = new Date(today.getTime() + d * msDay);
+        wallet += dailyIn[d] - dailyOut[d];
+        if (dt >= startDate) {
+          const thisMonthLast = new Date(dt.getFullYear(), dt.getMonth() + 1, 0).getDate();
+          const withdrawDay = Math.min(startDay, thisMonthLast);
+          if (dt.getDate() === withdrawDay) wallet -= target;
+          if (wallet < lowest) lowest = wallet;
+        }
+      }
+      return lowest;
+    }
+
+    function renderWithdrawalPlanner(app) {
+      const { wallet, target, scenario } = withdrawPlannerState;
+      const cashflow = buildWithdrawalCashflow(scenario);
+      const { today, msDay } = cashflow;
+
+      // Earliest day offset where lowest wallet in 24 mo ≥ 0
+      let earliest = null;
+      for (let d = 0; d < 730; d++) {
+        if (simulateWithdrawal(d, wallet, target, cashflow) >= 0) { earliest = d; break; }
+      }
+      // First day offset where lowest wallet ≥ ₹5L (comfortable)
+      let comfortable = null;
+      if (earliest !== null) {
+        for (let d = earliest; d < 730; d++) {
+          if (simulateWithdrawal(d, wallet, target, cashflow) >= 500000) { comfortable = d; break; }
+        }
+      }
+
+      const sweepDays = [0, 7, 15, 30, 45, 60, 75, 90, 120, 150, 180];
+      const spectrum = sweepDays.map(d => ({
+        days: d,
+        date: new Date(today.getTime() + d * msDay),
+        low: simulateWithdrawal(d, wallet, target, cashflow),
+      }));
+
+      // Month-end trace for the recommended date (prefer comfortable, fall back to earliest)
+      const traceStart = comfortable !== null ? comfortable : earliest;
+      const traceRows = [];
+      if (traceStart !== null) {
+        const startDate = new Date(today.getTime() + traceStart * msDay);
+        const startDay = startDate.getDate();
+        let w = wallet, withdrawn = 0;
+        const months = {};
+        for (let d = 0; d < Math.min(cashflow.nDays, traceStart + 14 * 32); d++) {
+          const dd = new Date(today.getTime() + d * msDay);
+          w += cashflow.dailyIn[d] - cashflow.dailyOut[d];
+          if (dd >= startDate) {
+            const thisMonthLast = new Date(dd.getFullYear(), dd.getMonth() + 1, 0).getDate();
+            const withdrawDay = Math.min(startDay, thisMonthLast);
+            if (dd.getDate() === withdrawDay) { w -= target; withdrawn += target; }
+          }
+          const nxt = new Date(today.getTime() + (d + 1) * msDay);
+          if (dd.getMonth() !== nxt.getMonth()) {
+            const k = dd.toLocaleDateString("en-IN", { month: "short", year: "numeric" });
+            months[k] = { wallet: Math.round(w), withdrawn };
+          }
+        }
+        Object.entries(months).slice(0, 14).forEach(([k, v]) => traceRows.push({ label: k, wallet: v.wallet, withdrawn: v.withdrawn }));
+      }
+
+      const fmtPlain = (n) => "₹" + Math.round(n).toLocaleString("en-IN");
+
+      let html = `
+        <div class="fade-in">
+          <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px">
+            <button class="back-btn" onclick="goMenu()">←</button>
+            <div style="flex:1">
+              <h2 style="font-size:22px;font-weight:700;color:var(--text)">Withdrawal Planner</h2>
+              <span style="font-size:13px;color:var(--text-dim)">When can I safely start pulling out ₹ per month</span>
+            </div>
+          </div>
+
+          <div style="background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:14px">
+            <div style="display:flex;gap:10px;margin-bottom:12px">
+              <div style="flex:1;min-width:0">
+                <label style="display:block;font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:1px;margin-bottom:6px">Current wallet</label>
+                <input id="wp-wallet" type="number" inputmode="numeric" value="${wallet}" onchange="setWithdrawPlanner('wallet', Number(this.value) || 0)" style="width:100%;background:var(--input-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);padding:10px 12px;font-size:14px;font-weight:600;font-family:'DM Sans',sans-serif;outline:none;box-sizing:border-box" />
+              </div>
+              <div style="flex:1;min-width:0">
+                <label style="display:block;font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:1px;margin-bottom:6px">Monthly target</label>
+                <input id="wp-target" type="number" inputmode="numeric" value="${target}" onchange="setWithdrawPlanner('target', Math.max(1, Number(this.value) || 0))" style="width:100%;background:var(--input-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);padding:10px 12px;font-size:14px;font-weight:600;font-family:'DM Sans',sans-serif;outline:none;box-sizing:border-box" />
+              </div>
+            </div>
+            <div style="font-size:11px;color:var(--text-dim);margin-bottom:8px">Renewal scenario</div>
+            <div style="display:flex;gap:6px;background:var(--card-alt);border-radius:10px;padding:4px">
+              <button onclick="setWithdrawPlanner('scenario', 'ontime')" style="flex:1;background:${scenario === 'ontime' ? 'var(--accent)' : 'transparent'};color:${scenario === 'ontime' ? 'var(--fab-text)' : 'var(--text-dim)'};border:none;border-radius:8px;padding:8px;font-size:12px;font-weight:600;cursor:pointer;font-family:'DM Sans',sans-serif">On-time renewal</button>
+              <button onclick="setWithdrawPlanner('scenario', 'early')" style="flex:1;background:${scenario === 'early' ? 'var(--accent)' : 'transparent'};color:${scenario === 'early' ? 'var(--fab-text)' : 'var(--text-dim)'};border:none;border-radius:8px;padding:8px;font-size:12px;font-weight:600;cursor:pointer;font-family:'DM Sans',sans-serif">1 week early</button>
+            </div>
+          </div>`;
+
+      if (earliest === null) {
+        html += `
+          <div style="background:var(--card-alt);border-radius:14px;padding:18px;margin-bottom:16px;text-align:center">
+            <div style="font-size:13px;color:var(--text-dim);line-height:1.6">Cannot find a safe start date within 2 years under these settings.<br>Try a lower monthly target or add more wallet.</div>
+          </div>`;
+      } else {
+        const dt1 = new Date(today.getTime() + earliest * msDay);
+        const dt1Label = dt1.toLocaleDateString("en-IN", { weekday: "short", day: "2-digit", month: "long", year: "numeric" });
+        const low1 = simulateWithdrawal(earliest, wallet, target, cashflow);
+        html += `
+          <div style="background:var(--card-alt);border-radius:14px;padding:18px;margin-bottom:14px">
+            <div style="font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:1px;margin-bottom:6px">Earliest safe start</div>
+            <div style="font-size:22px;font-weight:700;color:var(--accent);margin-bottom:4px">${dt1Label}</div>
+            <div style="font-size:12px;color:var(--text-dim)">Lowest wallet in 24 mo: ${fmtPlain(low1)}</div>
+          </div>`;
+        if (comfortable !== null && comfortable !== earliest) {
+          const dt2 = new Date(today.getTime() + comfortable * msDay);
+          const dt2Label = dt2.toLocaleDateString("en-IN", { weekday: "short", day: "2-digit", month: "long", year: "numeric" });
+          const low2 = simulateWithdrawal(comfortable, wallet, target, cashflow);
+          html += `
+            <div style="background:var(--card);border:1px solid var(--accent);border-radius:14px;padding:18px;margin-bottom:14px">
+              <div style="font-size:11px;color:var(--accent);text-transform:uppercase;letter-spacing:1px;margin-bottom:6px">★ Recommended (₹5L+ cushion)</div>
+              <div style="font-size:22px;font-weight:700;color:var(--text);margin-bottom:4px">${dt2Label}</div>
+              <div style="font-size:12px;color:var(--text-dim)">Lowest wallet in 24 mo: ${fmtPlain(low2)}</div>
+            </div>`;
+        }
+      }
+
+      // Spectrum table
+      html += `
+        <div style="font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;font-weight:600">Safe-date spectrum</div>
+        <div style="background:var(--card);border-radius:14px;border:1px solid var(--border);overflow:hidden;margin-bottom:16px">`;
+      spectrum.forEach((s, i) => {
+        const bt = i < spectrum.length - 1 ? "border-bottom:1px solid var(--border);" : "";
+        const dtLabel = s.date.toLocaleDateString("en-IN", { weekday: "short", day: "2-digit", month: "short" });
+        let color, verdict;
+        if (s.low < 0) { color = "var(--danger)"; verdict = `${fmtPlain(Math.abs(s.low))} short`; }
+        else if (s.low < 100000) { color = "var(--warn)"; verdict = `thin · ${fmtPlain(s.low)}`; }
+        else if (s.low < 300000) { color = "var(--success)"; verdict = `ok · ${fmtPlain(s.low)}`; }
+        else if (s.low < 600000) { color = "var(--success)"; verdict = `safe · ${fmtPlain(s.low)}`; }
+        else { color = "var(--success)"; verdict = `very safe · ${fmtPlain(s.low)}`; }
+        html += `
+          <div style="padding:10px 14px;${bt};display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <div>
+              <div style="font-size:13px;font-weight:600;color:var(--text)">${dtLabel}</div>
+              <div style="font-size:10px;color:var(--text-dim)">+${s.days}d from today</div>
+            </div>
+            <span class="mono" style="font-size:12px;font-weight:600;color:${color};white-space:nowrap">${verdict}</span>
+          </div>`;
+      });
+      html += `</div>`;
+
+      // Month-end trace
+      if (traceRows.length) {
+        const startLabel = (comfortable !== null)
+          ? new Date(today.getTime() + comfortable * msDay).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
+          : new Date(today.getTime() + earliest * msDay).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+        html += `
+          <div style="font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;font-weight:600">Wallet trace from ${startLabel}</div>
+          <div style="background:var(--card);border-radius:14px;border:1px solid var(--border);overflow:hidden;margin-bottom:20px">`;
+        traceRows.forEach((r, i) => {
+          const bt = i < traceRows.length - 1 ? "border-bottom:1px solid var(--border);" : "";
+          html += `
+            <div style="padding:10px 14px;${bt};display:flex;justify-content:space-between;align-items:center">
+              <span style="font-size:13px;color:var(--text)">${r.label}</span>
+              <div style="text-align:right">
+                <div class="mono" style="font-size:13px;font-weight:600;color:${r.wallet < 0 ? 'var(--danger)' : 'var(--accent)'}">${fmtPlain(r.wallet)}</div>
+                ${r.withdrawn ? `<div class="mono" style="font-size:10px;color:var(--text-dim);margin-top:2px">withdrawn ${fmtPlain(r.withdrawn)}</div>` : ''}
+              </div>
+            </div>`;
+        });
+        html += `</div>`;
+      }
+
+      html += `
+        <div style="font-size:11px;color:var(--text-dim);padding:0 4px 20px;line-height:1.6">
+          <strong style="color:var(--text)">Notes:</strong><br>
+          · Assumes every borrower renews on the same plan at cycle end.<br>
+          · <em>On-time</em> = full plan length; <em>1 week early</em> = cycle shortened by 1 week.<br>
+          · Overdue slots are treated as paid today; future ones on their expected due dates.<br>
+          · <em>Comfortable</em> = lowest wallet across next 24 months ≥ ₹5,00,000.
+        </div>
+      </div>`;
       app.innerHTML = html;
     }
 
