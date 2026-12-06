@@ -362,6 +362,59 @@
       return d.toISOString();
     }
 
+    // Weekly payment day — 0 (Sun) … 6 (Sat); null/undefined = unset.
+    const PAYMENT_DAY_LABELS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+    const PAYMENT_DAY_FULL = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+    // Menu order for chips row (Mon first — typical business week start)
+    const PAYMENT_DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
+
+    // Returns the next due Date for a borrower whose paymentDay is set, else null.
+    // Reference = last paid week's date if any, else firstDueDate, else createdAt.
+    // Result = first occurrence of b.paymentDay strictly after the reference.
+    function getNextPaymentDayDue(b) {
+      if (b == null || b.paymentDay === undefined || b.paymentDay === null) return null;
+      if (b.weeks.every(isWeekPaid)) return null; // done
+      const paidIdxs = b.weeks.map((w,i)=>isWeekPaid(w)?i:-1).filter(i=>i>=0);
+      let ref;
+      if (paidIdxs.length > 0) {
+        ref = new Date(getWeekDate(b.weeks[paidIdxs[paidIdxs.length - 1]]));
+      } else if (b.firstDueDate) {
+        // Minus one day so firstDueDate itself can be the next occurrence
+        ref = new Date(new Date(b.firstDueDate).getTime() - 86400000);
+      } else {
+        ref = new Date(new Date(b.createdAt).getTime() - 86400000);
+      }
+      // Normalise to local midnight before advancing
+      const next = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate() + 1);
+      // Walk forward up to 7 days
+      for (let i = 0; i < 7; i++) {
+        if (next.getDay() === b.paymentDay) return next;
+        next.setDate(next.getDate() + 1);
+      }
+      return null;
+    }
+
+    // Short label like "Due Mon 09 Dec" (or just "Due Mon" if date is today or missing).
+    function fmtPaymentDayDueShort(b) {
+      const d = getNextPaymentDayDue(b);
+      if (!d) return "";
+      const today = new Date(); today.setHours(0,0,0,0);
+      const dd = new Date(d); dd.setHours(0,0,0,0);
+      if (dd.getTime() === today.getTime()) return "Due today";
+      return "Due " + PAYMENT_DAY_LABELS[d.getDay()] + " " +
+        d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
+    }
+
+    // Set / clear a borrower's weekly payment day.
+    function setBorrowerPaymentDay(id, day) {
+      const b = borrowers.find(x => x.id === id);
+      if (!b) return;
+      if (day === null || day === undefined || day === "") delete b.paymentDay;
+      else b.paymentDay = Number(day);
+      saveData();
+      render();
+    }
+
     // Set / clear the manual first-week due date for a borrower.
     function setFirstDueDate(id, dateStr) {
       const b = borrowers.find(x => x.id === id);
@@ -379,11 +432,11 @@
     function getOverdueStatus(b) {
       // Start the clock when EITHER Week 1 is paid OR a manual first-week due date is set.
       const hasAnchor = isWeekPaid(b.weeks[0]) || !!b.firstDueDate;
-      if (!hasAnchor) return { overdue: false, daysLate: 0, nextWeekNum: 0 };
+      if (!hasAnchor) return { overdue: false, isDueToday: false, daysLate: 0, nextWeekNum: 0 };
 
       // Find first unpaid week
       const nextIdx = b.weeks.findIndex(w => !isWeekPaid(w));
-      if (nextIdx === -1) return { overdue: false, daysLate: 0, nextWeekNum: 0 };
+      if (nextIdx === -1) return { overdue: false, isDueToday: false, daysLate: 0, nextWeekNum: 0 };
 
       // Expected date = anchor + (nextIdx + skipCount) * interval days
       const skipCount = getSkipCount(b);
@@ -401,6 +454,9 @@
 
       return {
         overdue: daysLate > 0,
+        // On-schedule for TODAY (expected date == today). Only true when the
+        // schedule is actually anchored (hasAnchor) and there's an unpaid week.
+        isDueToday: daysLate === 0,
         daysLate: daysLate,
         nextWeekNum: nextIdx + 1,
       };
@@ -431,6 +487,15 @@
     let currentView = "home";
     let selectedId = null;
     let newPlan = 5000;
+    // Optional weekly payment day for a new borrower (0 = Sun … 6 = Sat), null = blank.
+    let newPaymentDay = null;
+    function setNewPaymentDay(d) {
+      // Allow deselect by clicking the active chip
+      if (d !== null && newPaymentDay === d) newPaymentDay = null;
+      else newPaymentDay = d;
+      render();
+      setTimeout(() => document.getElementById("nameInput")?.focus(), 0);
+    }
     let confirmDeleteId = null;
     let showProfitBreakdown = false;
     let editingNameId = null;
@@ -868,10 +933,12 @@
       };
       if (customPlan) newBorrower.customPlan = customPlan;
       if (comment) newBorrower.comment = comment;
+      if (newPaymentDay !== null && newPaymentDay !== undefined) newBorrower.paymentDay = newPaymentDay;
 
       borrowers.push(newBorrower);
       saveData();
       newPlan = 5000;
+      newPaymentDay = null;
       customPrincipal = "";
       customWeekly = "";
       customWeeks = "";
@@ -1106,7 +1173,7 @@
 
     function goDetail(id) { selectedId = id; currentView = "detail"; confirmDeleteId = null; showProfitBreakdown = false; render(); }
     function goHome() { selectedId = null; currentView = "home"; confirmDeleteId = null; showProfitBreakdown = false; render(); }
-    function goAdd() { currentView = "add"; newPlan = 5000; customPrincipal = ""; customWeekly = ""; customWeeks = ""; customFinalWeekly = ""; showProfitBreakdown = false; render(); setTimeout(() => document.getElementById("nameInput")?.focus(), 100); }
+    function goAdd() { currentView = "add"; newPlan = 5000; newPaymentDay = null; customPrincipal = ""; customWeekly = ""; customWeeks = ""; customFinalWeekly = ""; showProfitBreakdown = false; render(); setTimeout(() => document.getElementById("nameInput")?.focus(), 100); }
     function goMenu() { currentView = "menu"; render(); }
     let metricView = "lent"; // "lent" | "received" | "pending"
     function goMetricDetail(m) {
@@ -4478,10 +4545,18 @@ const anchorISO = getScheduleAnchorIso(b);
         // ===== COMPACT ROW =====
         if (viewMode === "compact") {
           // Status tag moves OFF line 1 so even the longest names get the full
-          // first line. Overdue shows in red, "nearing due" in warn yellow.
+          // first line. Overdue shows in red; exactly-due-today shows in accent
+          // teal; "nearing due" shows in warn yellow.
+          const pdyDueLbl = fmtPaymentDayDueShort(b);
+          const pdyTag = pdyDueLbl ? ` · <span style="color:var(--accent)">${pdyDueLbl}</span>` : '';
+          // If paymentDay is set it already shows "Due today" / "Due Mon …" via
+          // pdyTag, so skip the schedule-based "Due today" to avoid duplicates.
+          const pdyAlreadyShows = !!pdyTag;
           const statusTag = overdue.overdue
             ? ` · <span style="color:var(--danger);font-weight:700">${overdue.daysLate}d late</span>`
-            : (showNearingDue ? ` · <span style="color:var(--warn);font-weight:600">${daysSince}d since</span>` : '');
+            : (overdue.isDueToday && !pdyAlreadyShows)
+              ? ` · <span style="color:var(--accent);font-weight:700">Due today</span>`
+              : (showNearingDue ? ` · <span style="color:var(--warn);font-weight:600">${daysSince}d since</span>` : '');
 
           // Right side swaps depending on mode: selection → a "+Wn" chip label; normal → amount + quick-tick button.
           let rightSide;
@@ -4508,7 +4583,7 @@ const anchorISO = getScheduleAnchorIso(b);
                   <span style="color:var(--text-dim);font-size:12px;font-weight:500">${idx + 1}.</span> ${b.name}
                 </div>
                 <div style="font-size:11px;color:var(--text-dim);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
-                  ${fmtCompactRate(plan.weekly)}/${slotWord(b)} · ${paid}/${plan.weeks}${statusTag}
+                  ${fmtCompactRate(plan.weekly)}/${slotWord(b)} · ${paid}/${plan.weeks}${pdyTag}${statusTag}
                 </div>
               </div>
               <div style="display:flex;align-items:center;flex-shrink:0">${rightSide}</div>
@@ -4529,11 +4604,11 @@ const anchorISO = getScheduleAnchorIso(b);
               <div>
                 <div style="font-size:16px;font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                   <span style="color:var(--text-dim);font-size:13px;font-weight:500">${idx + 1}.</span> ${b.name}
-                  ${overdue.overdue ? `<span style="font-size:10px;background:rgba(239,68,68,0.15);color:var(--danger);padding:2px 8px;border-radius:20px;font-weight:700">OVERDUE ${overdue.daysLate}d</span>` : ''}
+                  ${overdue.overdue ? `<span style="font-size:10px;background:rgba(239,68,68,0.15);color:var(--danger);padding:2px 8px;border-radius:20px;font-weight:700">OVERDUE ${overdue.daysLate}d</span>` : (overdue.isDueToday ? `<span style="font-size:10px;background:rgba(34,211,167,0.15);color:var(--accent);padding:2px 8px;border-radius:20px;font-weight:700">DUE TODAY</span>` : '')}
                   ${showNearingDue ? `<span style="font-size:10px;background:rgba(245,158,11,0.15);color:var(--warn);padding:2px 8px;border-radius:20px;font-weight:600">${daysSince}d since last</span>` : ''}
                 </div>
                 <div style="font-size:12px;color:var(--text-dim);margin-top:2px">${fmt(plan.weekly)}/${slotWord(b)} · ${paid}/${plan.weeks} ${slotWord(b, true)}</div>
-                <div style="font-size:11px;color:var(--text-dim);margin-top:2px">Cr: ${fmtShortDate(b.createdAt)} · Ex-Comp: ${expectedEndLabel}</div>
+                <div style="font-size:11px;color:var(--text-dim);margin-top:2px">Cr: ${fmtShortDate(b.createdAt)} · Ex-Comp: ${expectedEndLabel}${(() => { const l = fmtPaymentDayDueShort(b); return l ? ` · <span style="color:var(--accent)">${l}</span>` : ''; })()}</div>
               </div>
               <div style="text-align:right">
                 ${isComplete
@@ -4603,22 +4678,19 @@ const anchorISO = getScheduleAnchorIso(b);
             </div>
           </div>`;
 
-      // Selection summary card — always visible at top when in selection mode
+      // Selection summary card — compact one-line strip at the top of selection mode
       if (selectionMode) {
         html += `
-          <div style="background:var(--card);border:1px solid var(--accent);border-radius:14px;padding:14px 16px;margin-bottom:16px">
-            <div style="display:flex;justify-content:space-between;align-items:center">
-              <div>
-                <div style="font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:1px">Next week's collection</div>
-                <div class="mono" style="font-size:24px;font-weight:700;color:var(--accent);margin-top:2px">${fmt(selSum)}</div>
-                <div style="font-size:11px;color:var(--text-dim);margin-top:2px">${selReady} of ${selectedIds.size} ready to mark paid</div>
-              </div>
-              ${selectedIds.size > 0 ? `
-                <div style="display:flex;flex-direction:column;gap:6px;flex-shrink:0">
-                  <button onclick="markSelectedPaid()" style="background:var(--accent);border:none;color:var(--fab-text);border-radius:8px;padding:8px 16px;font-size:13px;font-weight:700;cursor:pointer;font-family:'DM Sans',sans-serif" ${selReady === 0 ? 'disabled style="opacity:0.5;cursor:not-allowed"' : ''}>Paid</button>
-                  <button onclick="clearSelection()" style="background:transparent;border:1px solid var(--border);color:var(--text-dim);border-radius:8px;padding:6px 12px;font-size:12px;cursor:pointer;font-family:'DM Sans',sans-serif">Clear</button>
-                </div>` : ''}
+          <div style="background:var(--card);border:1px solid var(--accent);border-radius:10px;padding:8px 12px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:10px">
+            <div style="min-width:0;flex:1;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap">
+              <span class="mono" style="font-size:16px;font-weight:700;color:var(--accent);line-height:1">${fmt(selSum)}</span>
+              <span style="font-size:11px;color:var(--text-dim);white-space:nowrap">${selReady}/${selectedIds.size} ready</span>
             </div>
+            ${selectedIds.size > 0 ? `
+              <div style="display:flex;gap:6px;flex-shrink:0">
+                <button onclick="clearSelection()" style="background:transparent;border:1px solid var(--border);color:var(--text-dim);border-radius:6px;padding:5px 10px;font-size:11px;cursor:pointer;font-family:'DM Sans',sans-serif">Clear</button>
+                <button onclick="markSelectedPaid()" style="background:var(--accent);border:none;color:var(--fab-text);border-radius:6px;padding:5px 14px;font-size:12px;font-weight:700;cursor:pointer;font-family:'DM Sans',sans-serif" ${selReady === 0 ? 'disabled style="opacity:0.5;cursor:not-allowed"' : ''}>Paid</button>
+              </div>` : ''}
           </div>`;
       }
 
@@ -4698,6 +4770,14 @@ const anchorISO = getScheduleAnchorIso(b);
                 <span>First week due</span>
                 <input type="date" value="${b.firstDueDate ? toUtcDateStr(b.firstDueDate) : ''}" onchange="setFirstDueDate('${b.id}',this.value)" style="background:var(--input-bg);border:1px solid var(--border);border-radius:6px;color:${b.firstDueDate ? 'var(--accent)' : 'var(--text-dim)'};font-size:11px;padding:3px 6px;font-family:'DM Sans',sans-serif;outline:none" />
                 ${b.firstDueDate ? `<button onclick="setFirstDueDate('${b.id}','')" style="background:transparent;border:none;color:var(--text-dim);font-size:11px;cursor:pointer;padding:0;text-decoration:underline">clear</button>` : '<span style="color:var(--text-dim);font-size:10px;opacity:0.7">(optional)</span>'}
+              </div>
+              <div style="font-size:11px;color:var(--text-dim);margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <span>Payment day</span>
+                <select onchange="setBorrowerPaymentDay('${b.id}', this.value === '' ? null : Number(this.value))" style="background:var(--input-bg);border:1px solid var(--border);border-radius:6px;color:${(b.paymentDay !== undefined && b.paymentDay !== null) ? 'var(--accent)' : 'var(--text-dim)'};font-size:11px;padding:3px 6px;font-family:'DM Sans',sans-serif;outline:none">
+                  <option value=""${(b.paymentDay === undefined || b.paymentDay === null) ? ' selected' : ''}>— not set —</option>
+                  ${PAYMENT_DAY_ORDER.map(d => `<option value="${d}"${b.paymentDay === d ? ' selected' : ''}>${PAYMENT_DAY_FULL[d]}</option>`).join('')}
+                </select>
+                ${(b.paymentDay !== undefined && b.paymentDay !== null) ? `<button onclick="setBorrowerPaymentDay('${b.id}', null)" style="background:transparent;border:none;color:var(--text-dim);font-size:11px;cursor:pointer;padding:0;text-decoration:underline">clear</button>` : '<span style="color:var(--text-dim);font-size:10px;opacity:0.7">(optional)</span>'}
               </div>
               ${(() => {
                 if (isComplete) {
@@ -5012,6 +5092,17 @@ const anchorISO = getScheduleAnchorIso(b);
 
       html += `
             </div>
+          </div>
+
+          <div style="margin-bottom:24px">
+            <label style="display:block;font-size:13px;font-weight:600;color:var(--text-dim);margin-bottom:8px;text-transform:uppercase;letter-spacing:1px">Payment day <span style="text-transform:none;letter-spacing:0;font-weight:400">(optional)</span></label>
+            <div style="display:flex;flex-wrap:wrap;gap:6px">
+              ${PAYMENT_DAY_ORDER.map(d => `
+                <button type="button" onclick="setNewPaymentDay(${d})" style="background:${newPaymentDay === d ? 'var(--accent)' : 'var(--card-alt)'};color:${newPaymentDay === d ? 'var(--fab-text)' : 'var(--text-dim)'};border:none;border-radius:100px;padding:7px 14px;font-size:12px;font-weight:${newPaymentDay === d ? 700 : 500};cursor:pointer;font-family:'DM Sans',sans-serif">${PAYMENT_DAY_LABELS[d]}</button>
+              `).join('')}
+              ${newPaymentDay !== null ? `<button type="button" onclick="setNewPaymentDay(null)" style="background:transparent;color:var(--text-dim);border:1px solid var(--border);border-radius:100px;padding:6px 12px;font-size:12px;font-weight:500;cursor:pointer;font-family:'DM Sans',sans-serif">Clear</button>` : ''}
+            </div>
+            <div style="font-size:11px;color:var(--text-dim);margin-top:6px">Which day of the week they'll pay. Used to show the next due date on the card. Leave blank if it varies.</div>
           </div>
 
           <div style="margin-bottom:24px">
