@@ -1544,6 +1544,30 @@
         return list;
       }
 
+      // "Collect Now" filter — only borrowers who need collecting today:
+      //   • Overdue (1d late, 2d late, …)
+      //   • Due today (schedule hits exactly today)
+      // Excludes daily-payment borrowers (they're handled separately).
+      // Sort: most-late at top → less-late → due-today at the bottom.
+      if (sortBy === "collectnow") {
+        list = list.filter(b => !isBorrowerDaily(b));
+        list = list.filter(b => {
+          const o = getOverdueStatus(b);
+          return o.overdue || o.isDueToday;
+        });
+        list.sort((a, b) => {
+          const aOver = getOverdueStatus(a);
+          const bOver = getOverdueStatus(b);
+          // Overdue group above due-today group
+          if (aOver.overdue !== bOver.overdue) return aOver.overdue ? -1 : 1;
+          // Both overdue: most-late first
+          if (aOver.overdue && bOver.overdue) return bOver.daysLate - aOver.daysLate;
+          // Both due today: alphabetical by name
+          return a.name.localeCompare(b.name);
+        });
+        return list;
+      }
+
       // Sort
       if (sortBy === "newest") {
         list.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
@@ -4512,6 +4536,13 @@ const anchorISO = getScheduleAnchorIso(b);
     function renderBorrowerList() {
       const filtered = getFilteredBorrowers();
       if (filtered.length === 0) {
+        if (sortBy === "collectnow") {
+          return `<div style="text-align:center;padding:40px 20px">
+            <div style="font-size:32px;margin-bottom:8px">✓</div>
+            <div style="font-size:15px;color:var(--accent);font-weight:600;margin-bottom:4px">All caught up</div>
+            <div style="font-size:12px;color:var(--text-dim)">No overdue or due-today borrowers</div>
+          </div>`;
+        }
         return `<div style="text-align:center;padding:40px 20px">
           <div style="font-size:14px;color:var(--text-dim)">No borrowers match</div>
         </div>`;
@@ -4704,6 +4735,7 @@ const anchorISO = getScheduleAnchorIso(b);
             ${chip("Newest", "newest", sortBy === "newest", "setSort")}
             ${chip("Oldest", "oldest", sortBy === "oldest", "setSort")}
             ${chip("Due Soon", "duesoon", sortBy === "duesoon", "setSort")}
+            ${chip("Collect Now", "collectnow", sortBy === "collectnow", "setSort")}
             ${chip("Ends Soon", "endssoon", sortBy === "endssoon", "setSort")}
             ${chip("Daily", "daily", sortBy === "daily", "setSort")}
           </div>`;
