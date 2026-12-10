@@ -828,20 +828,27 @@
     }
     function fmtDate(iso) {
       if (!iso) return "";
-      return new Date(iso).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
+      // Local time (not UTC): a payment stamped at 00:24 IST (= 18:54 UTC previous day)
+      // must display as today, not yesterday.
+      return new Date(iso).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
     }
-    // Compact DD/MM for borrower cards
+    // Compact DD/MM for borrower cards — local time (see fmtDate note).
     function fmtShortDate(iso) {
       if (!iso) return "";
       const d = new Date(iso);
-      const day = String(d.getUTCDate()).padStart(2, "0");
-      const month = String(d.getUTCMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      const month = String(d.getMonth() + 1).padStart(2, "0");
       return `${day}/${month}`;
     }
-    // Return YYYY-MM-DD in UTC (matches what date inputs expect for stored UTC dates)
+    // YYYY-MM-DD in LOCAL time (what <input type="date"> expects).
+    // Using UTC here would show "Dec 10" for a payment made at 00:24 IST on Dec 11.
     function toUtcDateStr(iso) {
       if (!iso) return "";
-      return new Date(iso).toISOString().slice(0, 10);
+      const d = new Date(iso);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
     }
     function isWeekPaid(w) { return typeof w === "boolean" ? w : w?.paid; }
     // Is this borrower on a daily-payment plan?
