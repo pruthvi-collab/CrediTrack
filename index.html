@@ -2926,10 +2926,20 @@
     let cashForecastFromDate = ""; // ISO date string, inclusive
     let cashForecastTillDate = ""; // ISO date string, inclusive
     let cashForecastTab = "inflow"; // "inflow" | "outflow"
+    // Inflow tab: whether to also project income from assumed on-time renewals
+    // of currently-active borrowers (same plan continues after this cycle).
+    let cashForecastIncludeRenewals = true;
     try {
       const stored = localStorage.getItem("creditrack-cashforecast-tab");
       if (stored === "inflow" || stored === "outflow") cashForecastTab = stored;
+      const r = localStorage.getItem("creditrack-cashforecast-renewals");
+      if (r === "0") cashForecastIncludeRenewals = false;
     } catch (e) {}
+    function toggleCashForecastRenewals() {
+      cashForecastIncludeRenewals = !cashForecastIncludeRenewals;
+      try { localStorage.setItem("creditrack-cashforecast-renewals", cashForecastIncludeRenewals ? "1" : "0"); } catch (e) {}
+      render();
+    }
     function setCashForecastFromDate(d) {
       cashForecastFromDate = d || "";
       // If the From date overtakes Till, nudge Till to match so the range stays valid
@@ -3160,22 +3170,27 @@
     // ===== CASH FLOW & PROFIT METRICS =====
     // Collect expected inflow slots whose due date falls between two Date objects
     // (both inclusive, time component ignored).
-    function getInflowProjectionBetween(fromDate, tillDate) {
+    function getInflowProjectionBetween(fromDate, tillDate, options) {
+      const includeRenewals = !!(options && options.includeRenewals);
       const from = new Date(fromDate); from.setHours(0, 0, 0, 0);
       const till = new Date(tillDate); till.setHours(0, 0, 0, 0);
 
       let total = 0;
+      let currentCycleTotal = 0;
+      let renewalTotal = 0;
       const items = [];
+      const renewalBorrowers = new Set(); // unique borrowers contributing renewal income
 
       borrowers.forEach(b => {
+        // Skip fully-paid / renewed-out borrowers — their cycle is closed,
+        // the active record for their new cycle (if any) is a separate borrower
+        if (b.weeks.every(isWeekPaid)) return;
+
         const plan = getPlan(b);
         // Anchor priority (matches getScheduleAnchorIso / getOverdueStatus):
         //   1. Week 1's actual paid date (if W1 is paid)
         //   2. firstDueDate (manual override — W1 sits AT firstDueDate)
         //   3. createdAt + 1 interval (W1 sits 1 interval after credited)
-        // Previously the firstDueDate branch was missing, so a borrower with
-        // W1 unpaid but a Monday firstDueDate was being projected on the
-        // createdAt+7 weekday instead.
         const interval = slotIntervalDays(b);
         const week1 = b.weeks[0];
         let anchor, offsetSlots;
@@ -3190,23 +3205,74 @@
           offsetSlots = 1;
         }
         const skipCount = getSkipCount(b);
+
+        // ----- Current cycle (unpaid weeks only) -----
         for (let i = 0; i < plan.weeks; i++) {
-          // Skip already-paid weeks
           if (isWeekPaid(b.weeks[i])) continue;
           const dueDate = new Date(anchor);
           dueDate.setDate(anchor.getDate() + (i + offsetSlots + skipCount) * interval);
           dueDate.setHours(0, 0, 0, 0);
-          // Include if due inside [from, till] inclusive
           if (dueDate >= from && dueDate <= till) {
             const amt = getBorrowerWeekAmount(b, i);
             total += amt;
-            items.push({ name: b.name, weekNum: i + 1, amount: amt, dueDate: new Date(dueDate), isDaily: !!plan.isDaily });
+            currentCycleTotal += amt;
+            items.push({
+              name: b.name, weekNum: i + 1, amount: amt,
+              dueDate: new Date(dueDate), isDaily: !!plan.isDaily,
+              isRenewal: false, cycleNum: 0,
+            });
+          }
+        }
+
+        // ----- Projected renewal cycles (same plan, on-time) -----
+        // Assumption: after the current cycle's last week, the borrower
+        // immediately renews with the same plan (one interval between the
+        // last payment of cycle N and the first of cycle N+1). Walk forward
+        // through cycles until we leave the [from, till] window.
+        if (includeRenewals) {
+          // Last week of the current cycle, in scheduled-date terms
+          const lastWeekDate = new Date(anchor);
+          lastWeekDate.setDate(anchor.getDate() + (plan.weeks - 1 + offsetSlots + skipCount) * interval);
+          lastWeekDate.setHours(0, 0, 0, 0);
+
+          let cycleNum = 1;
+          // First week of the next cycle = last paid day of this cycle + one interval
+          let cycleAnchor = new Date(lastWeekDate);
+          cycleAnchor.setDate(cycleAnchor.getDate() + interval);
+
+          // Safety cap: 40 cycles — enough for a 10-year horizon on a 10-week plan
+          while (cycleAnchor <= till && cycleNum <= 40) {
+            let contributed = false;
+            for (let i = 0; i < plan.weeks; i++) {
+              const dueDate = new Date(cycleAnchor);
+              dueDate.setDate(cycleAnchor.getDate() + i * interval);
+              dueDate.setHours(0, 0, 0, 0);
+              if (dueDate < from) continue;
+              if (dueDate > till) break;
+              const amt = getBorrowerWeekAmount(b, i);
+              total += amt;
+              renewalTotal += amt;
+              items.push({
+                name: b.name, weekNum: i + 1, amount: amt,
+                dueDate: new Date(dueDate), isDaily: !!plan.isDaily,
+                isRenewal: true, cycleNum: cycleNum,
+              });
+              contributed = true;
+            }
+            if (contributed) renewalBorrowers.add(b.id);
+            // Next cycle starts plan.weeks intervals after this cycle's first week
+            cycleAnchor = new Date(cycleAnchor);
+            cycleAnchor.setDate(cycleAnchor.getDate() + plan.weeks * interval);
+            cycleNum++;
           }
         }
       });
 
       items.sort((a, b) => a.dueDate - b.dueDate);
-      return { total, items };
+      return {
+        total, currentCycleTotal, renewalTotal, items,
+        renewalBorrowerCount: renewalBorrowers.size,
+      };
     }
 
     // Convenience wrapper preserved for legacy call-sites: from today through +daysAhead.
@@ -3657,7 +3723,7 @@
       till.setHours(0, 0, 0, 0);
       const days = Math.max(0, Math.round((till - from) / (24 * 60 * 60 * 1000)) + 1);
 
-      const proj = getInflowProjectionBetween(from, till);
+      const proj = getInflowProjectionBetween(from, till, { includeRenewals: cashForecastIncludeRenewals });
       const outflowData = getRenewalOutflowData(fromIso, tillIso);
 
       // Group items by date so the list is compact when several borrowers share a due date
@@ -3723,11 +3789,41 @@
 
       if (cashForecastTab === "inflow") {
         // ===== INFLOW TAB =====
+        const renewalCount = proj.items.filter(it => it.isRenewal).length;
+        const currentCount = proj.items.length - renewalCount;
         html += `
-          <div style="background:var(--card-alt);border-radius:14px;padding:18px;margin-bottom:20px">
+          <div style="background:var(--card-alt);border-radius:14px;padding:18px;margin-bottom:14px">
             <div style="font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:1px;margin-bottom:6px">Expected inflow · ${rangeLabel}</div>
             <div class="mono" style="font-size:32px;font-weight:700;color:var(--accent)">${fmt(proj.total)}</div>
-            <div style="font-size:12px;color:var(--text-dim);margin-top:4px">${proj.items.length} payment${proj.items.length === 1 ? '' : 's'} from ${new Set(proj.items.map(x => x.name)).size} borrower${new Set(proj.items.map(x => x.name)).size === 1 ? '' : 's'} · ${days} day${days === 1 ? '' : 's'}</div>
+            <div style="font-size:12px;color:var(--text-dim);margin-top:4px">${proj.items.length} payment${proj.items.length === 1 ? '' : 's'} from ${new Set(proj.items.map(x => x.name)).size} borrower${new Set(proj.items.map(x => x.name)).size === 1 ? '' : 's'} · ${days} day${days === 1 ? '' : 's'}</div>`;
+        // Breakdown: current cycles vs projected renewals (only when renewals on)
+        if (cashForecastIncludeRenewals && proj.renewalTotal > 0) {
+          html += `
+            <div style="display:flex;gap:10px;margin-top:14px;padding-top:14px;border-top:1px solid var(--border)">
+              <div style="flex:1">
+                <div style="font-size:10px;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:3px">Current cycles</div>
+                <div class="mono" style="font-size:16px;font-weight:700;color:var(--text)">${fmt(proj.currentCycleTotal)}</div>
+                <div style="font-size:10px;color:var(--text-dim);margin-top:1px">${currentCount} payment${currentCount === 1 ? '' : 's'}</div>
+              </div>
+              <div style="width:1px;background:var(--border)"></div>
+              <div style="flex:1">
+                <div style="font-size:10px;color:#f59e0b;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:3px">↻ Renewals</div>
+                <div class="mono" style="font-size:16px;font-weight:700;color:#f59e0b">${fmt(proj.renewalTotal)}</div>
+                <div style="font-size:10px;color:var(--text-dim);margin-top:1px">${renewalCount} payment${renewalCount === 1 ? '' : 's'} · ${proj.renewalBorrowerCount} borrower${proj.renewalBorrowerCount === 1 ? '' : 's'}</div>
+              </div>
+            </div>`;
+        }
+        html += `
+          </div>
+
+          <div onclick="toggleCashForecastRenewals()" style="display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-bottom:20px;cursor:pointer">
+            <div style="min-width:0">
+              <div style="font-size:13px;font-weight:600;color:var(--text)">Include renewals</div>
+              <div style="font-size:11px;color:var(--text-dim);margin-top:2px">Assume active borrowers renew the same plan on time</div>
+            </div>
+            <div style="width:44px;height:26px;border-radius:100px;flex-shrink:0;background:${cashForecastIncludeRenewals ? 'var(--accent)' : 'var(--border)'};position:relative;transition:background 0.2s">
+              <div style="width:20px;height:20px;border-radius:50%;background:#fff;position:absolute;top:3px;left:${cashForecastIncludeRenewals ? '21px' : '3px'};transition:left 0.2s;box-shadow:0 1px 3px rgba(0,0,0,0.3)"></div>
+            </div>
           </div>`;
 
         if (proj.items.length === 0) {
@@ -3749,18 +3845,21 @@
                   <span style="font-size:13px;font-weight:600;color:var(--text)">${dateStr}</span>
                   <span class="mono" style="font-size:13px;font-weight:700;color:var(--accent)">${fmt(dayTotal)}</span>
                 </div>`;
+            const renewalChip = (it) => it.isRenewal
+              ? ` <span style="font-size:9px;color:#f59e0b;font-weight:700;background:rgba(245,158,11,0.14);padding:1px 5px;border-radius:6px;white-space:nowrap">↻ R${it.cycleNum}</span>`
+              : '';
             if (g.items.length > 1) {
               g.items.forEach(it => {
                 html += `
                 <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0;font-size:12px">
-                  <span style="color:var(--text-dim)">${it.name} · ${it.isDaily ? 'Day' : 'Week'} ${it.weekNum}</span>
+                  <span style="color:var(--text-dim)">${it.name} · ${it.isDaily ? 'Day' : 'Week'} ${it.weekNum}${renewalChip(it)}</span>
                   <span class="mono" style="color:var(--text-dim)">${fmt(it.amount)}</span>
                 </div>`;
               });
             } else {
               const it = g.items[0];
               html += `
-                <div style="font-size:11px;color:var(--text-dim);margin-top:2px">${it.name} · ${it.isDaily ? 'Day' : 'Week'} ${it.weekNum}</div>`;
+                <div style="font-size:11px;color:var(--text-dim);margin-top:2px">${it.name} · ${it.isDaily ? 'Day' : 'Week'} ${it.weekNum}${renewalChip(it)}</div>`;
             }
             html += `</div>`;
           });
