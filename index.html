@@ -494,14 +494,30 @@
     // already typed. Updated on every keystroke via setNewName / setNewComment.
     let newName = "";
     let newComment = "";
+    // Whether a NEW borrower is expected to renew after this cycle (default true).
+    // Drives whether the forecast projects renewal income for them.
+    let newWillRenew = true;
     function setNewName(v) { newName = v; }
     function setNewComment(v) { newComment = v; }
+    function setNewWillRenew(v) {
+      newWillRenew = !!v;
+      render();
+      setTimeout(() => document.getElementById("nameInput")?.focus(), 0);
+    }
     function setNewPaymentDay(d) {
       // Allow deselect by clicking the active chip
       if (d !== null && newPaymentDay === d) newPaymentDay = null;
       else newPaymentDay = d;
       render();
       setTimeout(() => document.getElementById("nameInput")?.focus(), 0);
+    }
+    // Toggle an existing borrower's renewal intent from the detail page.
+    function setBorrowerWillRenew(id, v) {
+      const b = borrowers.find(x => x.id === id);
+      if (!b) return;
+      b.willRenew = !!v;
+      saveData();
+      render();
     }
     let confirmDeleteId = null;
     let showProfitBreakdown = false;
@@ -948,11 +964,15 @@
       if (customPlan) newBorrower.customPlan = customPlan;
       if (comment) newBorrower.comment = comment;
       if (newPaymentDay !== null && newPaymentDay !== undefined) newBorrower.paymentDay = newPaymentDay;
+      // Only store willRenew when it's a one-time loan; absent/true keeps the
+      // default "renews" behaviour and keeps existing records unchanged.
+      if (newWillRenew === false) newBorrower.willRenew = false;
 
       borrowers.push(newBorrower);
       saveData();
       newPlan = 5000;
       newPaymentDay = null;
+      newWillRenew = true;
       newName = "";
       newComment = "";
       customPrincipal = "";
@@ -1189,7 +1209,7 @@
 
     function goDetail(id) { selectedId = id; currentView = "detail"; confirmDeleteId = null; showProfitBreakdown = false; render(); }
     function goHome() { selectedId = null; currentView = "home"; confirmDeleteId = null; showProfitBreakdown = false; render(); }
-    function goAdd() { currentView = "add"; newPlan = 5000; newPaymentDay = null; newName = ""; newComment = ""; customPrincipal = ""; customWeekly = ""; customWeeks = ""; customFinalWeekly = ""; showProfitBreakdown = false; render(); setTimeout(() => document.getElementById("nameInput")?.focus(), 100); }
+    function goAdd() { currentView = "add"; newPlan = 5000; newPaymentDay = null; newWillRenew = true; newName = ""; newComment = ""; customPrincipal = ""; customWeekly = ""; customWeeks = ""; customFinalWeekly = ""; showProfitBreakdown = false; render(); setTimeout(() => document.getElementById("nameInput")?.focus(), 100); }
     function goMenu() { currentView = "menu"; render(); }
     let metricView = "lent"; // "lent" | "received" | "pending"
     function goMetricDetail(m) {
@@ -3229,7 +3249,9 @@
         // immediately renews with the same plan (one interval between the
         // last payment of cycle N and the first of cycle N+1). Walk forward
         // through cycles until we leave the [from, till] window.
-        if (includeRenewals) {
+        // Borrowers marked one-time (willRenew === false) are skipped — their
+        // loan ends with the current cycle and contributes no renewal income.
+        if (includeRenewals && b.willRenew !== false) {
           // Last week of the current cycle, in scheduled-date terms
           const lastWeekDate = new Date(anchor);
           lastWeekDate.setDate(anchor.getDate() + (plan.weeks - 1 + offsetSlots + skipCount) * interval);
@@ -4429,10 +4451,12 @@ const anchorISO = getScheduleAnchorIso(b);
         }
 
         // ---- Future cycles ----
+        // One-time borrowers (willRenew === false) don't renew: no future
+        // re-lend (outflow) and no future repayments (inflow) beyond this cycle.
         const cycWeeks = early ? plan.weeks - 1 : plan.weeks;
         const currentLast = new Date(anchor.getTime() + (cycWeeks - 1) * interval * msDay);
         let cs = new Date(Math.max(currentLast.getTime(), today.getTime() - msDay) + msDay);
-        let safety = 60; // bound cycles per borrower
+        let safety = (b.willRenew === false) ? 0 : 60; // bound cycles per borrower; 0 = no renewal
         while (cs < END && safety-- > 0) {
           const oi = Math.floor((cs - today) / msDay);
           if (oi >= 0 && oi < dailyOut.length) dailyOut[oi] += plan.principal;
@@ -4939,6 +4963,15 @@ const anchorISO = getScheduleAnchorIso(b);
                 ${(b.paymentDay !== undefined && b.paymentDay !== null) ? `<button onclick="setBorrowerPaymentDay('${b.id}', null)" style="background:transparent;border:none;color:var(--text-dim);font-size:11px;cursor:pointer;padding:0;text-decoration:underline">clear</button>` : '<span style="color:var(--text-dim);font-size:10px;opacity:0.7">(optional)</span>'}
               </div>
               ${(() => {
+                const willRenew = b.willRenew !== false; // default: renews
+                const dot = on => `<span style="width:15px;height:15px;border-radius:50%;border:2px solid ${on ? 'var(--accent)' : 'var(--text-dim)'};display:inline-flex;align-items:center;justify-content:center;flex-shrink:0">${on ? '<span style="width:7px;height:7px;border-radius:50%;background:var(--accent)"></span>' : ''}</span>`;
+                return `<div style="font-size:11px;color:var(--text-dim);margin-top:6px;display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+                <span>Will renew?</span>
+                <span onclick="setBorrowerWillRenew('${b.id}', true)" style="display:flex;align-items:center;gap:5px;cursor:pointer">${dot(willRenew)}<span style="color:${willRenew ? 'var(--text)' : 'var(--text-dim)'};font-weight:${willRenew ? 600 : 400}">Yes</span></span>
+                <span onclick="setBorrowerWillRenew('${b.id}', false)" style="display:flex;align-items:center;gap:5px;cursor:pointer">${dot(!willRenew)}<span style="color:${!willRenew ? 'var(--text)' : 'var(--text-dim)'};font-weight:${!willRenew ? 600 : 400}">No</span></span>
+              </div>`;
+              })()}
+              ${(() => {
                 if (isComplete) {
                   // Actual completion = date of last paid week
                   const lastWeek = b.weeks[b.weeks.length - 1];
@@ -5259,6 +5292,21 @@ const anchorISO = getScheduleAnchorIso(b);
               ${newPaymentDay !== null ? `<button type="button" onclick="setNewPaymentDay(null)" style="background:transparent;color:var(--text-dim);border:1px solid var(--border);border-radius:100px;padding:6px 12px;font-size:12px;font-weight:500;cursor:pointer;font-family:'DM Sans',sans-serif">Clear</button>` : ''}
             </div>
             <div style="font-size:11px;color:var(--text-dim);margin-top:6px">Which day of the week they'll pay. Used to show the next due date on the card. Leave blank if it varies.</div>
+          </div>
+
+          <div style="margin-bottom:24px">
+            <label style="display:block;font-size:13px;font-weight:600;color:var(--text-dim);margin-bottom:8px;text-transform:uppercase;letter-spacing:1px">Will renew?</label>
+            <div style="display:flex;gap:24px">
+              <label onclick="setNewWillRenew(true)" style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                <span style="width:20px;height:20px;border-radius:50%;border:2px solid ${newWillRenew ? 'var(--accent)' : 'var(--text-dim)'};display:flex;align-items:center;justify-content:center;flex-shrink:0">${newWillRenew ? '<span style="width:10px;height:10px;border-radius:50%;background:var(--accent)"></span>' : ''}</span>
+                <span style="font-size:15px;color:${newWillRenew ? 'var(--text)' : 'var(--text-dim)'};font-weight:${newWillRenew ? 600 : 400}">Yes</span>
+              </label>
+              <label onclick="setNewWillRenew(false)" style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                <span style="width:20px;height:20px;border-radius:50%;border:2px solid ${!newWillRenew ? 'var(--accent)' : 'var(--text-dim)'};display:flex;align-items:center;justify-content:center;flex-shrink:0">${!newWillRenew ? '<span style="width:10px;height:10px;border-radius:50%;background:var(--accent)"></span>' : ''}</span>
+                <span style="font-size:15px;color:${!newWillRenew ? 'var(--text)' : 'var(--text-dim)'};font-weight:${!newWillRenew ? 600 : 400}">No</span>
+              </label>
+            </div>
+            <div style="font-size:11px;color:var(--text-dim);margin-top:8px">${newWillRenew ? "Forecast will project future renewal income for this borrower." : "One-time loan — forecast counts only this cycle, no future renewals."}</div>
           </div>
 
           <div style="margin-bottom:24px">
