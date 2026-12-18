@@ -259,7 +259,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v104";
+    const APP_VERSION = "v105";
 
     // ===== DATA & STATE =====
     // principal = amount lent, total = amount collected from weekly payments, profit = total - principal
@@ -4168,13 +4168,16 @@ const anchorISO = getScheduleAnchorIso(b);
         }
 
         // 2) Chain renewals using the SCENARIO's renewed plan (same plan OR upgraded plan)
+        // One-time borrowers (willRenew === false) don't renew: their loan ends
+        // with the current cycle — no future re-lend (outflow) and no renewal
+        // profit/inflow. Skip the whole chaining loop for them.
         const renewedPlan = renewalPlanMap.get(b.id) || plan;
         const renewedInterval = renewedPlan.isDaily ? 1 : 7;
         const renewedPPS = renewedPlan.profit / renewedPlan.weeks;
 
         const lastSlot = new Date(anchor.getTime() + (plan.weeks - 1) * interval * msDay);
         let cycleStart = new Date(Math.max(lastSlot.getTime(), today.getTime() - msDay) + msDay);
-        while (cycleStart < endBoundary) {
+        while (b.willRenew !== false && cycleStart < endBoundary) {
           // Outflow on renewal day (uses renewed plan's principal)
           const outK = `${cycleStart.getFullYear()}-${String(cycleStart.getMonth() + 1).padStart(2, '0')}`;
           if (months[outK]) months[outK].outflow += renewedPlan.principal;
