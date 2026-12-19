@@ -259,7 +259,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v105";
+    const APP_VERSION = "v106";
 
     // ===== DATA & STATE =====
     // principal = amount lent, total = amount collected from weekly payments, profit = total - principal
@@ -1605,6 +1605,16 @@
           // Both due today: alphabetical by name
           return a.name.localeCompare(b.name);
         });
+        return list;
+      }
+
+      // "Due Tomorrow" filter — borrowers whose next scheduled payment lands
+      // exactly tomorrow (daysLate === -1). Excludes daily borrowers (they're
+      // due every day, so "tomorrow" is meaningless for them). Sorted by name.
+      if (sortBy === "duetomorrow") {
+        list = list.filter(b => !isBorrowerDaily(b));
+        list = list.filter(b => getOverdueStatus(b).daysLate === -1);
+        list.sort((a, b) => a.name.localeCompare(b.name));
         return list;
       }
 
@@ -4705,6 +4715,13 @@ const anchorISO = getScheduleAnchorIso(b);
             <div style="font-size:12px;color:var(--text-dim)">No overdue or due-today borrowers</div>
           </div>`;
         }
+        if (sortBy === "duetomorrow") {
+          return `<div style="text-align:center;padding:40px 20px">
+            <div style="font-size:32px;margin-bottom:8px">📅</div>
+            <div style="font-size:15px;color:var(--text);font-weight:600;margin-bottom:4px">Nothing due tomorrow</div>
+            <div style="font-size:12px;color:var(--text-dim)">No borrowers are scheduled to pay tomorrow</div>
+          </div>`;
+        }
         return `<div style="text-align:center;padding:40px 20px">
           <div style="font-size:14px;color:var(--text-dim)">No borrowers match</div>
         </div>`;
@@ -4898,6 +4915,7 @@ const anchorISO = getScheduleAnchorIso(b);
             ${chip("Oldest", "oldest", sortBy === "oldest", "setSort")}
             ${chip("Due Soon", "duesoon", sortBy === "duesoon", "setSort")}
             ${chip("Collect Now", "collectnow", sortBy === "collectnow", "setSort")}
+            ${chip("Due Tomorrow", "duetomorrow", sortBy === "duetomorrow", "setSort")}
             ${chip("Ends Soon", "endssoon", sortBy === "endssoon", "setSort")}
             ${chip("Daily", "daily", sortBy === "daily", "setSort")}
           </div>`;
