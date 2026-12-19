@@ -139,6 +139,7 @@
     }
     input { font-family: 'DM Sans', sans-serif; }
     ::-webkit-scrollbar { width: 0; }
+    .chip-row::-webkit-scrollbar { height: 0; display: none; }
 
     .container { max-width: 480px; margin: 0 auto; padding: 20px 16px; position: relative; min-height: 100vh; }
 
@@ -259,7 +260,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v106";
+    const APP_VERSION = "v107";
 
     // ===== DATA & STATE =====
     // principal = amount lent, total = amount collected from weekly payments, profit = total - principal
@@ -4910,7 +4911,7 @@ const anchorISO = getScheduleAnchorIso(b);
             <input id="searchInput" type="text" placeholder="🔍 Search borrowers..." value="${searchQuery.replace(/"/g,'&quot;')}" oninput="setSearch(this.value)" style="width:100%;background:var(--input-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);padding:10px 14px;font-size:14px;font-family:'DM Sans',sans-serif;outline:none;box-sizing:border-box" />
           </div>
 
-          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:${sortBy === 'daily' && !selectionMode ? '10' : '16'}px">
+          <div class="chip-row" style="display:flex;flex-wrap:nowrap;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;margin-bottom:${sortBy === 'daily' && !selectionMode ? '10' : '16'}px">
             ${chip("Newest", "newest", sortBy === "newest", "setSort")}
             ${chip("Oldest", "oldest", sortBy === "oldest", "setSort")}
             ${chip("Due Soon", "duesoon", sortBy === "duesoon", "setSort")}
@@ -4947,7 +4948,7 @@ const anchorISO = getScheduleAnchorIso(b);
     }
 
     function chip(label, value, active, fnName) {
-      return `<button onclick="${fnName}('${value}')" style="background:${active ? 'var(--accent)' : 'var(--card-alt)'};color:${active ? 'var(--fab-text)' : 'var(--text)'};border:none;border-radius:100px;padding:6px 14px;font-size:12px;font-weight:${active ? 700 : 500};cursor:pointer;white-space:nowrap;font-family:'DM Sans',sans-serif">${label}</button>`;
+      return `<button onclick="${fnName}('${value}')" style="background:${active ? 'var(--accent)' : 'var(--card-alt)'};color:${active ? 'var(--fab-text)' : 'var(--text)'};border:none;border-radius:100px;padding:6px 14px;font-size:12px;font-weight:${active ? 700 : 500};cursor:pointer;white-space:nowrap;flex-shrink:0;font-family:'DM Sans',sans-serif">${label}</button>`;
     }
 
     function renderDetail(app) {
