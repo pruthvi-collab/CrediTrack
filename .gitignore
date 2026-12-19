@@ -1,0 +1,11 @@
+# Borrower data — NEVER commit these (they contain real names & amounts)
+*backup*.txt
+*backup*.json
+creditrack-backup-*
+*.csv
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+*~
