@@ -161,9 +161,11 @@
 
     .card {
       background: var(--card); border: 1px solid var(--border); border-radius: 14px;
-      padding: 16px; cursor: pointer; transition: transform 0.15s;
+      padding: 16px; cursor: pointer;
+      transition: transform 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+      -webkit-tap-highlight-color: transparent;
     }
-    .card:active { transform: scale(0.98); }
+    .card:active { transform: scale(0.965); background: var(--card-alt); border-color: var(--accent); }
 
     .plan-option {
       border-radius: 14px; padding: 18px; cursor: pointer; transition: all 0.25s;
@@ -260,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v107";
+    const APP_VERSION = "v108";
 
     // ===== DATA & STATE =====
     // principal = amount lent, total = amount collected from weekly payments, profit = total - principal
