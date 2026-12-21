@@ -262,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v110";
+    const APP_VERSION = "v111";
 
     // ===== DATA & STATE =====
     // principal = amount lent, total = amount collected from weekly payments, profit = total - principal
@@ -2970,15 +2970,26 @@
     // Inflow tab: whether to also project income from assumed on-time renewals
     // of currently-active borrowers (same plan continues after this cycle).
     let cashForecastIncludeRenewals = true;
+    // Renewal timing: false = on-time (full plan each cycle), true = 1 week early
+    // (borrower pays the last two slots together on the 2nd-to-last slot's date,
+    // so every cycle completes one interval sooner). Affects both Inflow & Outflow.
+    let cashForecastEarlyRenewal = false;
     try {
       const stored = localStorage.getItem("creditrack-cashforecast-tab");
       if (stored === "inflow" || stored === "outflow") cashForecastTab = stored;
       const r = localStorage.getItem("creditrack-cashforecast-renewals");
       if (r === "0") cashForecastIncludeRenewals = false;
+      const e = localStorage.getItem("creditrack-cashforecast-early");
+      if (e === "1") cashForecastEarlyRenewal = true;
     } catch (e) {}
     function toggleCashForecastRenewals() {
       cashForecastIncludeRenewals = !cashForecastIncludeRenewals;
       try { localStorage.setItem("creditrack-cashforecast-renewals", cashForecastIncludeRenewals ? "1" : "0"); } catch (e) {}
+      render();
+    }
+    function toggleCashForecastEarlyRenewal() {
+      cashForecastEarlyRenewal = !cashForecastEarlyRenewal;
+      try { localStorage.setItem("creditrack-cashforecast-early", cashForecastEarlyRenewal ? "1" : "0"); } catch (e) {}
       render();
     }
     function setCashForecastFromDate(d) {
@@ -3246,22 +3257,49 @@
           offsetSlots = 1;
         }
         const skipCount = getSkipCount(b);
+        // Early renewal: borrower closes 1 interval early by paying the last two
+        // slots together on the 2nd-to-last slot's date. Only applies to borrowers
+        // who actually renew (not one-time) and when the toggle is on.
+        const early = !!(options && options.early);
+        const earlyThis = early && b.willRenew !== false;
+        const paidSlots = b.weeks.filter(isWeekPaid).length;
+        const lastEarlyIdx = plan.weeks - 2; // 0-indexed 2nd-to-last slot
+        const inWin = (d) => d >= from && d <= till;
+        const slotDate = (baseAnchor, slotsFromAnchor) => {
+          const d = new Date(baseAnchor);
+          d.setDate(baseAnchor.getDate() + slotsFromAnchor * interval);
+          d.setHours(0, 0, 0, 0);
+          return d;
+        };
 
-        // ----- Current cycle (unpaid weeks only) -----
-        for (let i = 0; i < plan.weeks; i++) {
-          if (isWeekPaid(b.weeks[i])) continue;
-          const dueDate = new Date(anchor);
-          dueDate.setDate(anchor.getDate() + (i + offsetSlots + skipCount) * interval);
-          dueDate.setHours(0, 0, 0, 0);
-          if (dueDate >= from && dueDate <= till) {
-            const amt = getBorrowerWeekAmount(b, i);
-            total += amt;
-            currentCycleTotal += amt;
-            items.push({
-              name: b.name, weekNum: i + 1, amount: amt,
-              dueDate: new Date(dueDate), isDaily: !!plan.isDaily,
-              isRenewal: false, cycleNum: 0,
-            });
+        // ----- Current cycle (unpaid slots) -----
+        if (earlyThis && lastEarlyIdx >= paidSlots) {
+          // Regular slots paidSlots..(lastEarlyIdx-1) on their own dates
+          for (let i = paidSlots; i < lastEarlyIdx; i++) {
+            const dueDate = slotDate(anchor, i + offsetSlots + skipCount);
+            if (inWin(dueDate)) {
+              const amt = getBorrowerWeekAmount(b, i);
+              total += amt; currentCycleTotal += amt;
+              items.push({ name: b.name, weekNum: i + 1, amount: amt, dueDate, isDaily: !!plan.isDaily, isRenewal: false, cycleNum: 0 });
+            }
+          }
+          // Lump (last two slots together) on the 2nd-to-last slot's date
+          let lump = 0;
+          for (let j = lastEarlyIdx; j < plan.weeks; j++) lump += getBorrowerWeekAmount(b, j);
+          const lumpDate = slotDate(anchor, lastEarlyIdx + offsetSlots + skipCount);
+          if (inWin(lumpDate)) {
+            total += lump; currentCycleTotal += lump;
+            items.push({ name: b.name, weekNum: lastEarlyIdx + 1, amount: lump, dueDate: lumpDate, isDaily: !!plan.isDaily, isRenewal: false, cycleNum: 0, lump: true });
+          }
+        } else {
+          for (let i = 0; i < plan.weeks; i++) {
+            if (isWeekPaid(b.weeks[i])) continue;
+            const dueDate = slotDate(anchor, i + offsetSlots + skipCount);
+            if (inWin(dueDate)) {
+              const amt = getBorrowerWeekAmount(b, i);
+              total += amt; currentCycleTotal += amt;
+              items.push({ name: b.name, weekNum: i + 1, amount: amt, dueDate, isDaily: !!plan.isDaily, isRenewal: false, cycleNum: 0 });
+            }
           }
         }
 
@@ -3273,39 +3311,41 @@
         // Borrowers marked one-time (willRenew === false) are skipped — their
         // loan ends with the current cycle and contributes no renewal income.
         if (includeRenewals && b.willRenew !== false) {
-          // Last week of the current cycle, in scheduled-date terms
-          const lastWeekDate = new Date(anchor);
-          lastWeekDate.setDate(anchor.getDate() + (plan.weeks - 1 + offsetSlots + skipCount) * interval);
-          lastWeekDate.setHours(0, 0, 0, 0);
+          // Current cycle's last PAYMENT date: early = 2nd-to-last slot (lump),
+          // on-time = last slot. Next cycle's first slot is one interval later.
+          const curLastIdx = earlyThis ? lastEarlyIdx : (plan.weeks - 1);
+          const lastWeekDate = slotDate(anchor, curLastIdx + offsetSlots + skipCount);
+          // Cycle length in intervals: early cycles finish one interval sooner.
+          const cycInt = earlyThis ? (plan.weeks - 1) : plan.weeks;
 
           let cycleNum = 1;
-          // First week of the next cycle = last paid day of this cycle + one interval
           let cycleAnchor = new Date(lastWeekDate);
           cycleAnchor.setDate(cycleAnchor.getDate() + interval);
 
           // Safety cap: 40 cycles — enough for a 10-year horizon on a 10-week plan
           while (cycleAnchor <= till && cycleNum <= 40) {
             let contributed = false;
-            for (let i = 0; i < plan.weeks; i++) {
-              const dueDate = new Date(cycleAnchor);
-              dueDate.setDate(cycleAnchor.getDate() + i * interval);
-              dueDate.setHours(0, 0, 0, 0);
-              if (dueDate < from) continue;
-              if (dueDate > till) break;
-              const amt = getBorrowerWeekAmount(b, i);
-              total += amt;
-              renewalTotal += amt;
-              items.push({
-                name: b.name, weekNum: i + 1, amount: amt,
-                dueDate: new Date(dueDate), isDaily: !!plan.isDaily,
-                isRenewal: true, cycleNum: cycleNum,
-              });
+            const pushRenewal = (weekNum, amt, dd, lump) => {
+              if (!inWin(dd)) return;
+              total += amt; renewalTotal += amt;
+              items.push({ name: b.name, weekNum, amount: amt, dueDate: dd, isDaily: !!plan.isDaily, isRenewal: true, cycleNum, lump: !!lump });
               contributed = true;
+            };
+            if (earlyThis) {
+              for (let i = 0; i < lastEarlyIdx; i++) {
+                pushRenewal(i + 1, getBorrowerWeekAmount(b, i), slotDate(cycleAnchor, i));
+              }
+              let lump = 0;
+              for (let j = lastEarlyIdx; j < plan.weeks; j++) lump += getBorrowerWeekAmount(b, j);
+              pushRenewal(lastEarlyIdx + 1, lump, slotDate(cycleAnchor, lastEarlyIdx), true);
+            } else {
+              for (let i = 0; i < plan.weeks; i++) {
+                pushRenewal(i + 1, getBorrowerWeekAmount(b, i), slotDate(cycleAnchor, i));
+              }
             }
             if (contributed) renewalBorrowers.add(b.id);
-            // Next cycle starts plan.weeks intervals after this cycle's first week
             cycleAnchor = new Date(cycleAnchor);
-            cycleAnchor.setDate(cycleAnchor.getDate() + plan.weeks * interval);
+            cycleAnchor.setDate(cycleAnchor.getDate() + cycInt * interval);
             cycleNum++;
           }
         }
@@ -3766,8 +3806,8 @@
       till.setHours(0, 0, 0, 0);
       const days = Math.max(0, Math.round((till - from) / (24 * 60 * 60 * 1000)) + 1);
 
-      const proj = getInflowProjectionBetween(from, till, { includeRenewals: cashForecastIncludeRenewals });
-      const outflowData = getRenewalOutflowData(fromIso, tillIso);
+      const proj = getInflowProjectionBetween(from, till, { includeRenewals: cashForecastIncludeRenewals, early: cashForecastEarlyRenewal });
+      const outflowData = getRenewalOutflowData(fromIso, tillIso, cashForecastEarlyRenewal);
 
       // Group items by date so the list is compact when several borrowers share a due date
       const grouped = {};
@@ -3828,6 +3868,15 @@
           <div style="display:flex;gap:6px;background:var(--card-alt);border-radius:12px;padding:4px;margin-bottom:16px">
             <button onclick="setCashForecastTab('inflow')" style="flex:1;background:${cashForecastTab === 'inflow' ? 'var(--accent)' : 'transparent'};color:${cashForecastTab === 'inflow' ? 'var(--fab-text)' : 'var(--text-dim)'};border:none;border-radius:8px;padding:10px;font-size:13px;font-weight:600;cursor:pointer;font-family:'DM Sans',sans-serif;transition:background 0.15s">Inflow</button>
             <button onclick="setCashForecastTab('outflow')" style="flex:1;background:${cashForecastTab === 'outflow' ? 'var(--warn)' : 'transparent'};color:${cashForecastTab === 'outflow' ? '#0b1120' : 'var(--text-dim)'};border:none;border-radius:8px;padding:10px;font-size:13px;font-weight:600;cursor:pointer;font-family:'DM Sans',sans-serif;transition:background 0.15s">Outflow</button>
+          </div>
+
+          <div style="background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-bottom:16px">
+            <div style="font-size:13px;font-weight:600;color:var(--text);margin-bottom:8px">Renewal timing</div>
+            <div style="display:flex;gap:6px;background:var(--card-alt);border-radius:10px;padding:4px">
+              <button onclick="if(cashForecastEarlyRenewal)toggleCashForecastEarlyRenewal()" style="flex:1;background:${!cashForecastEarlyRenewal ? 'var(--accent)' : 'transparent'};color:${!cashForecastEarlyRenewal ? 'var(--fab-text)' : 'var(--text-dim)'};border:none;border-radius:8px;padding:9px;font-size:12px;font-weight:${!cashForecastEarlyRenewal ? 700 : 500};cursor:pointer;font-family:'DM Sans',sans-serif">On-time</button>
+              <button onclick="if(!cashForecastEarlyRenewal)toggleCashForecastEarlyRenewal()" style="flex:1;background:${cashForecastEarlyRenewal ? 'var(--accent)' : 'transparent'};color:${cashForecastEarlyRenewal ? 'var(--fab-text)' : 'var(--text-dim)'};border:none;border-radius:8px;padding:9px;font-size:12px;font-weight:${cashForecastEarlyRenewal ? 700 : 500};cursor:pointer;font-family:'DM Sans',sans-serif">1 week early</button>
+            </div>
+            <div style="font-size:11px;color:var(--text-dim);margin-top:8px">${cashForecastEarlyRenewal ? "Borrowers pay the last two weeks together and renew one week early — every cycle completes 1 week sooner." : "Borrowers renew after the full plan completes."}</div>
           </div>`;
 
       if (cashForecastTab === "inflow") {
@@ -3976,7 +4025,7 @@
     // If the next cycle would start (= last-slot + 1 day) on or inside the given date range,
     // they need their current plan's principal re-lent on that day.
     // Groups renewals into ISO weeks (Mon-start).
-    function getRenewalOutflowData(fromIso, tillIso) {
+    function getRenewalOutflowData(fromIso, tillIso, early) {
       const today = new Date();
       today.setHours(0, 0, 0, 0);
       const from = fromIso ? new Date(fromIso + "T00:00:00") : today;
@@ -3987,6 +4036,8 @@
 
       const renewals = []; // {name, cycleEnd, renewStart, principal, planLabel}
       borrowers.filter(b => !b.weeks.every(isWeekPaid)).forEach(b => {
+        // One-time borrowers (willRenew === false) don't renew → no re-lend outflow.
+        if (b.willRenew === false) return;
         const plan = getPlan(b);
         if (!plan || plan.weeks <= 0) return;
         const interval = slotIntervalDays(b);
@@ -3994,7 +4045,10 @@
         const anchorIso = getScheduleAnchorIso(b);
         const anchor = new Date(anchorIso);
         anchor.setHours(0, 0, 0, 0);
-        const cycleEnd = new Date(anchor.getTime() + (plan.weeks - 1) * interval * msDay);
+        // Early renewal: cycle closes on the 2nd-to-last slot's date (1 interval
+        // sooner), because the borrower pays the last two slots together then.
+        const lastSlot = plan.weeks - 1 - (early ? 1 : 0);
+        const cycleEnd = new Date(anchor.getTime() + Math.max(0, lastSlot) * interval * msDay);
         const renewStart = new Date(cycleEnd.getTime() + msDay);
         // Keep renewals whose start date falls inside [from, till] inclusive
         if (renewStart >= from && renewStart <= till) {
