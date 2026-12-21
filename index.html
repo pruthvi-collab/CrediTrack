@@ -262,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v111";
+    const APP_VERSION = "v112";
 
     // ===== DATA & STATE =====
     // principal = amount lent, total = amount collected from weekly payments, profit = total - principal
@@ -5282,7 +5282,7 @@ const anchorISO = getScheduleAnchorIso(b);
     function renderAdd(app) {
       // Phased-out plans: still honored for existing borrowers (so their
       // history keeps working), but no longer offered to new borrowers.
-      const RETIRED_PRESETS = new Set(["5000", "3500"]);
+      const RETIRED_PRESETS = new Set(["5000", "3500", "10000"]);
       // Explicit display order — 10-week weeklies first, then daily, then
       // the 15-week plan at the very bottom (deprioritized).
       const DISPLAY_ORDER = ["20000_10", "10000_10", "5000_10", "1000_daily", "10000"];
