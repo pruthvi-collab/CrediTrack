@@ -262,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v108";
+    const APP_VERSION = "v110";
 
     // ===== DATA & STATE =====
     // principal = amount lent, total = amount collected from weekly payments, profit = total - principal
@@ -4821,7 +4821,7 @@ const anchorISO = getScheduleAnchorIso(b);
                   ${showNearingDue ? `<span style="font-size:10px;background:rgba(245,158,11,0.15);color:var(--warn);padding:2px 8px;border-radius:20px;font-weight:600">${daysSince}d since last</span>` : ''}
                 </div>
                 <div style="font-size:12px;color:var(--text-dim);margin-top:2px">${fmt(plan.weekly)}/${slotWord(b)} · ${paid}/${plan.weeks} ${slotWord(b, true)}</div>
-                <div style="font-size:11px;color:var(--text-dim);margin-top:2px">Cr: ${fmtShortDate(b.createdAt)} · Ex-Comp: ${expectedEndLabel}${(() => { const l = fmtPaymentDayDueShort(b); return l ? ` · <span style="color:var(--accent)">${l}</span>` : ''; })()}</div>
+                <div style="font-size:11px;color:var(--text-dim);margin-top:2px">Cr: ${fmtShortDate(b.createdAt)} · Ex-Comp: ${expectedEndLabel}${(() => { const l = fmtPaymentDayDueShort(b); if (!l) return ''; if (l === "Due today" && overdue.isDueToday) return ''; return ` · <span style="color:var(--accent)">${l}</span>`; })()}</div>
               </div>
               <div style="text-align:right">
                 ${isComplete
@@ -4914,13 +4914,12 @@ const anchorISO = getScheduleAnchorIso(b);
           </div>
 
           <div class="chip-row" style="display:flex;flex-wrap:nowrap;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;margin-bottom:${sortBy === 'daily' && !selectionMode ? '10' : '16'}px">
-            ${chip("Newest", "newest", sortBy === "newest", "setSort")}
-            ${chip("Oldest", "oldest", sortBy === "oldest", "setSort")}
             ${chip("Due Soon", "duesoon", sortBy === "duesoon", "setSort")}
-            ${chip("Collect Now", "collectnow", sortBy === "collectnow", "setSort")}
-            ${chip("Due Tomorrow", "duetomorrow", sortBy === "duetomorrow", "setSort")}
-            ${chip("Ends Soon", "endssoon", sortBy === "endssoon", "setSort")}
+            ${chip("Today", "collectnow", sortBy === "collectnow", "setSort")}
+            ${chip("Tomorrow", "duetomorrow", sortBy === "duetomorrow", "setSort")}
             ${chip("Daily", "daily", sortBy === "daily", "setSort")}
+            ${chip("Ends Soon", "endssoon", sortBy === "endssoon", "setSort")}
+            ${chip("Newest", "newest", sortBy === "newest", "setSort")}
           </div>`;
         // Daily filter: show a quick-action strip when at least one active daily borrower exists
         if (sortBy === 'daily' && !selectionMode) {
