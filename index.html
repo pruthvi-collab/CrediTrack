@@ -262,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v112";
+    const APP_VERSION = "v113";
 
     // ===== DATA & STATE =====
     // principal = amount lent, total = amount collected from weekly payments, profit = total - principal
@@ -3870,13 +3870,12 @@
             <button onclick="setCashForecastTab('outflow')" style="flex:1;background:${cashForecastTab === 'outflow' ? 'var(--warn)' : 'transparent'};color:${cashForecastTab === 'outflow' ? '#0b1120' : 'var(--text-dim)'};border:none;border-radius:8px;padding:10px;font-size:13px;font-weight:600;cursor:pointer;font-family:'DM Sans',sans-serif;transition:background 0.15s">Outflow</button>
           </div>
 
-          <div style="background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-bottom:16px">
-            <div style="font-size:13px;font-weight:600;color:var(--text);margin-bottom:8px">Renewal timing</div>
-            <div style="display:flex;gap:6px;background:var(--card-alt);border-radius:10px;padding:4px">
-              <button onclick="if(cashForecastEarlyRenewal)toggleCashForecastEarlyRenewal()" style="flex:1;background:${!cashForecastEarlyRenewal ? 'var(--accent)' : 'transparent'};color:${!cashForecastEarlyRenewal ? 'var(--fab-text)' : 'var(--text-dim)'};border:none;border-radius:8px;padding:9px;font-size:12px;font-weight:${!cashForecastEarlyRenewal ? 700 : 500};cursor:pointer;font-family:'DM Sans',sans-serif">On-time</button>
-              <button onclick="if(!cashForecastEarlyRenewal)toggleCashForecastEarlyRenewal()" style="flex:1;background:${cashForecastEarlyRenewal ? 'var(--accent)' : 'transparent'};color:${cashForecastEarlyRenewal ? 'var(--fab-text)' : 'var(--text-dim)'};border:none;border-radius:8px;padding:9px;font-size:12px;font-weight:${cashForecastEarlyRenewal ? 700 : 500};cursor:pointer;font-family:'DM Sans',sans-serif">1 week early</button>
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px">
+            <span style="font-size:11px;color:var(--text-dim);white-space:nowrap">Renewal</span>
+            <div style="display:flex;gap:4px;background:var(--card-alt);border-radius:8px;padding:3px;flex:1">
+              <button onclick="if(cashForecastEarlyRenewal)toggleCashForecastEarlyRenewal()" style="flex:1;background:${!cashForecastEarlyRenewal ? 'var(--accent)' : 'transparent'};color:${!cashForecastEarlyRenewal ? 'var(--fab-text)' : 'var(--text-dim)'};border:none;border-radius:6px;padding:7px;font-size:12px;font-weight:${!cashForecastEarlyRenewal ? 700 : 500};cursor:pointer;font-family:'DM Sans',sans-serif">On-time</button>
+              <button onclick="if(!cashForecastEarlyRenewal)toggleCashForecastEarlyRenewal()" style="flex:1;background:${cashForecastEarlyRenewal ? 'var(--accent)' : 'transparent'};color:${cashForecastEarlyRenewal ? 'var(--fab-text)' : 'var(--text-dim)'};border:none;border-radius:6px;padding:7px;font-size:12px;font-weight:${cashForecastEarlyRenewal ? 700 : 500};cursor:pointer;font-family:'DM Sans',sans-serif">1 week early</button>
             </div>
-            <div style="font-size:11px;color:var(--text-dim);margin-top:8px">${cashForecastEarlyRenewal ? "Borrowers pay the last two weeks together and renew one week early — every cycle completes 1 week sooner." : "Borrowers renew after the full plan completes."}</div>
           </div>`;
 
       if (cashForecastTab === "inflow") {
