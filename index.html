@@ -262,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v113";
+    const APP_VERSION = "v115";
 
     // ===== DATA & STATE =====
     // principal = amount lent, total = amount collected from weekly payments, profit = total - principal
@@ -573,6 +573,15 @@
       if (VALID_SCENARIOS.indexOf(s) === -1) return;
       projectionScenario = s;
       try { localStorage.setItem("creditrack-scenario", s); } catch (e) {}
+      render();
+    }
+    // Projection renewal timing: false = on-time, true = 1 week early (same model
+    // as the Cash Forecast — last two slots paid together, each cycle 1 interval shorter).
+    let projectionEarly = false;
+    try { if (localStorage.getItem("creditrack-projection-early") === "1") projectionEarly = true; } catch (e) {}
+    function toggleProjectionEarly() {
+      projectionEarly = !projectionEarly;
+      try { localStorage.setItem("creditrack-projection-early", projectionEarly ? "1" : "0"); } catch (e) {}
       render();
     }
 
@@ -3822,7 +3831,7 @@
       const tillLabel = till.toLocaleDateString("en-IN", { weekday: "short", day: "2-digit", month: "short", year: "numeric" });
       const rangeLabel = fromIso === tillIso ? `on ${tillLabel}` : `${fromLabel} → ${tillLabel}`;
 
-      const presets = [7, 15, 30, 60, 90];
+      const presets = [7, 10, 14, 21, 30];
       // A preset is "active" when From = today AND (Till - From + 1) == N days
       const presetActiveFor = (n) => {
         if (!cashForecastFromDate || !cashForecastTillDate) return false;
@@ -4151,8 +4160,9 @@
       return map;
     }
 
-    function getProjectionData(scenario) {
+    function getProjectionData(scenario, early) {
       scenario = scenario || 'same';
+      early = !!early;
       const renewalPlanMap = buildRenewalMap(scenario);
       const today = new Date();
       today.setHours(0, 0, 0, 0);
@@ -4219,18 +4229,27 @@ const anchorISO = getScheduleAnchorIso(b);
         // 1) Remaining slots in current cycle — book each on its ORIGINAL due date.
         // Overdue slots (due in a past month) are skipped from monthly buckets.
         // Current-month profit is handled separately below (via Cash Flow functions).
+        // Early: the last two slots are paid together on the 2nd-to-last slot's date.
+        const eLast = plan.weeks - 2; // 0-indexed 2nd-to-last slot
+        const useEarly = early && plan.weeks >= 2 && eLast >= paidSlots;
         for (let i = paidSlots; i < plan.weeks; i++) {
+          if (useEarly && i > eLast) continue; // folded into the lump at eLast
           const due = new Date(anchor.getTime() + i * interval * msDay);
           if (due >= endBoundary) break;
+          let amt = getBorrowerWeekAmount(b, i);
+          let prof = profitPerSlot;
+          if (useEarly && i === eLast) {
+            for (let j = i + 1; j < plan.weeks; j++) { amt += getBorrowerWeekAmount(b, j); prof += profitPerSlot; }
+          }
           const k = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}`;
           if (months[k] && k !== curMonthKey) {
-            months[k].profit += profitPerSlot;
-            months[k].inflow += getBorrowerWeekAmount(b, i);
+            months[k].profit += prof;
+            months[k].inflow += amt;
           }
           // Cumulative Net Outflow tracking (overdue cash parked on today).
           const payDate = due < today ? new Date(today) : due;
           const dayIdx = Math.floor((payDate - today) / msDay);
-          if (dayIdx >= 0 && dayIdx < dailyIn.length) dailyIn[dayIdx] += getBorrowerWeekAmount(b, i);
+          if (dayIdx >= 0 && dayIdx < dailyIn.length) dailyIn[dayIdx] += amt;
         }
 
         // 2) Chain renewals using the SCENARIO's renewed plan (same plan OR upgraded plan)
@@ -4240,8 +4259,12 @@ const anchorISO = getScheduleAnchorIso(b);
         const renewedPlan = renewalPlanMap.get(b.id) || plan;
         const renewedInterval = renewedPlan.isDaily ? 1 : 7;
         const renewedPPS = renewedPlan.profit / renewedPlan.weeks;
+        const eLastR = renewedPlan.weeks - 2;
+        const useEarlyR = early && renewedPlan.weeks >= 2;
 
-        const lastSlot = new Date(anchor.getTime() + (plan.weeks - 1) * interval * msDay);
+        // Current cycle closes on its last payment date: early = 2nd-to-last slot.
+        const curLastIdx = useEarly ? eLast : (plan.weeks - 1);
+        const lastSlot = new Date(anchor.getTime() + curLastIdx * interval * msDay);
         let cycleStart = new Date(Math.max(lastSlot.getTime(), today.getTime() - msDay) + msDay);
         while (b.willRenew !== false && cycleStart < endBoundary) {
           // Outflow on renewal day (uses renewed plan's principal)
@@ -4250,24 +4273,29 @@ const anchorISO = getScheduleAnchorIso(b);
           const outDayIdx = Math.floor((cycleStart - today) / msDay);
           if (outDayIdx >= 0 && outDayIdx < dailyOut.length) dailyOut[outDayIdx] += renewedPlan.principal;
 
-          // Slots in this new cycle (first collection is interval days after disbursement)
-          // SKIP renewal-cycle slots in the CURRENT month for monthly table — the Cash Flow screen
-          // treats the current month as "Earned + current-cycle unpaid only", so we match that.
-          // Cumulative Net Outflow (daily buckets) still tracks every renewal inflow.
+          // Slots in this new cycle (first collection is interval days after disbursement).
+          // Early: last two slots fold into a lump on the 2nd-to-last slot's date.
           for (let i = 0; i < renewedPlan.weeks; i++) {
+            if (useEarlyR && i > eLastR) continue;
             const due = new Date(cycleStart.getTime() + (i + 1) * renewedInterval * msDay);
             if (due >= endBoundary) break;
+            let amt = renewedPlan.weekly;
+            let prof = renewedPPS;
+            if (useEarlyR && i === eLastR) {
+              for (let j = i + 1; j < renewedPlan.weeks; j++) { amt += renewedPlan.weekly; prof += renewedPPS; }
+            }
             const k = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}`;
             if (months[k] && k !== curMonthKey) {
-              months[k].profit += renewedPPS;
-              months[k].inflow += renewedPlan.weekly;
+              months[k].profit += prof;
+              months[k].inflow += amt;
             }
             const dayIdx = Math.floor((due - today) / msDay);
-            if (dayIdx >= 0 && dayIdx < dailyIn.length) dailyIn[dayIdx] += renewedPlan.weekly;
+            if (dayIdx >= 0 && dayIdx < dailyIn.length) dailyIn[dayIdx] += amt;
           }
 
-          // Next cycle starts 1 day after this cycle's last slot
-          cycleStart = new Date(cycleStart.getTime() + (renewedPlan.weeks * renewedInterval + 1) * msDay);
+          // Next cycle starts 1 day after this cycle's last slot (early = 1 interval sooner)
+          const cycLen = useEarlyR ? (renewedPlan.weeks - 1) : renewedPlan.weeks;
+          cycleStart = new Date(cycleStart.getTime() + (cycLen * renewedInterval + 1) * msDay);
         }
       });
 
@@ -4369,7 +4397,7 @@ const anchorISO = getScheduleAnchorIso(b);
         return;
       }
 
-      const p = getProjectionData(projectionScenario);
+      const p = getProjectionData(projectionScenario, projectionEarly);
       const meta = SCENARIO_META[projectionScenario] || SCENARIO_META.same;
       const netColor = (n) => n < 0 ? 'var(--danger)' : (n > 0 ? 'var(--success)' : 'var(--text-dim)');
 
@@ -4380,6 +4408,14 @@ const anchorISO = getScheduleAnchorIso(b);
             <div style="flex:1">
               <h2 style="font-size:22px;font-weight:700;color:var(--text)">Projections</h2>
               <span style="font-size:12px;color:var(--text-dim)">Next 12 months</span>
+            </div>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px">
+            <span style="font-size:11px;color:var(--text-dim);white-space:nowrap">Renewal</span>
+            <div style="display:flex;gap:4px;background:var(--card-alt);border-radius:8px;padding:3px;flex:1">
+              <button onclick="if(projectionEarly)toggleProjectionEarly()" style="flex:1;background:${!projectionEarly ? 'var(--accent)' : 'transparent'};color:${!projectionEarly ? 'var(--fab-text)' : 'var(--text-dim)'};border:none;border-radius:6px;padding:7px;font-size:12px;font-weight:${!projectionEarly ? 700 : 500};cursor:pointer;font-family:'DM Sans',sans-serif">On-time</button>
+              <button onclick="if(!projectionEarly)toggleProjectionEarly()" style="flex:1;background:${projectionEarly ? 'var(--accent)' : 'transparent'};color:${projectionEarly ? 'var(--fab-text)' : 'var(--text-dim)'};border:none;border-radius:6px;padding:7px;font-size:12px;font-weight:${projectionEarly ? 700 : 500};cursor:pointer;font-family:'DM Sans',sans-serif">1 week early</button>
             </div>
           </div>
 
