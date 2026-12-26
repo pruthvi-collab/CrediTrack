@@ -262,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v115";
+    const APP_VERSION = "v116";
 
     // ===== DATA & STATE =====
     // principal = amount lent, total = amount collected from weekly payments, profit = total - principal
@@ -445,15 +445,26 @@
       const nextIdx = b.weeks.findIndex(w => !isWeekPaid(w));
       if (nextIdx === -1) return { overdue: false, isDueToday: false, daysLate: 0, nextWeekNum: 0 };
 
-      // Expected date = anchor + (nextIdx + skipCount) * interval days
-      const skipCount = getSkipCount(b);
-      const interval = slotIntervalDays(b);
-      const anchorDate = new Date(getScheduleAnchorIso(b));
-      const expectedDate = new Date(anchorDate);
-      expectedDate.setDate(anchorDate.getDate() + (nextIdx + skipCount) * interval);
-
       const today = new Date();
       today.setHours(0, 0, 0, 0);
+
+      let expectedDate = null;
+      // If a weekly payment day is set, THAT is the schedule — measure due/overdue
+      // against the next payment-day date (same date the card's "Due <day>" label
+      // uses), so the Today/Tomorrow filters and the card always agree. A rigid
+      // Week-1 anchor would otherwise drift from the actual collection weekday.
+      if (b.paymentDay !== undefined && b.paymentDay !== null) {
+        const pd = getNextPaymentDayDue(b);
+        if (pd) expectedDate = new Date(pd);
+      }
+      // Fallback: rigid schedule anchor = anchor + (nextIdx + skipCount) * interval.
+      if (!expectedDate) {
+        const skipCount = getSkipCount(b);
+        const interval = slotIntervalDays(b);
+        const anchorDate = new Date(getScheduleAnchorIso(b));
+        expectedDate = new Date(anchorDate);
+        expectedDate.setDate(anchorDate.getDate() + (nextIdx + skipCount) * interval);
+      }
       expectedDate.setHours(0, 0, 0, 0);
 
       const diffMs = today - expectedDate;
