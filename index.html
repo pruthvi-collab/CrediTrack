@@ -262,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v120";
+    const APP_VERSION = "v121";
 
     // ===== In-app toast (replaces native alert() for confirmations) =====
     // A browser alert() always renders as the OS dialog ("<origin> says …") and
@@ -367,11 +367,11 @@
       return b.createdAt;
     }
 
-    // Returns the ISO date on which the borrower's current cycle is expected to
-    // complete — anchored STRICTLY on Week 1's payment date (or a manual
-    // firstDueDate). If neither is available we return null instead of falling
-    // back to createdAt: the display should say "—" or hide the line, because
-    // the borrower-added date is not the same as the schedule start.
+    // Returns the ISO date of the borrower's FINAL payment — anchored STRICTLY on
+    // Week 1's payment date (or a manual firstDueDate). W1 sits AT the anchor, so
+    // the last of `weeks` payments falls (weeks - 1) intervals later. If neither
+    // anchor is available we return null (display shows "—"), because the
+    // borrower-added date is not the same as the schedule start.
     function getExpectedCompletionIso(b) {
       const plan = getPlan(b);
       if (!plan || plan.weeks <= 0) return null;
@@ -380,7 +380,7 @@
       else if (isWeekPaid(b.weeks[0])) anchorIso = getWeekDate(b.weeks[0]);
       else return null;
       const d = new Date(anchorIso);
-      d.setUTCDate(d.getUTCDate() + plan.weeks * slotIntervalDays(b));
+      d.setUTCDate(d.getUTCDate() + (plan.weeks - 1) * slotIntervalDays(b));
       return d.toISOString();
     }
 
