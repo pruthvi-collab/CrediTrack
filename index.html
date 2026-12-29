@@ -262,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v123";
+    const APP_VERSION = "v124";
 
     // ===== In-app toast (replaces native alert() for confirmations) =====
     // A browser alert() always renders as the OS dialog ("<origin> says …") and
@@ -4504,7 +4504,7 @@ const anchorISO = getScheduleAnchorIso(b);
               <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;background:var(--card-alt);border-radius:10px">
                 <div>
                   <div style="font-size:12px;color:var(--text-dim)">Stays green permanently</div>
-                  <div style="font-size:14px;font-weight:600;color:var(--success);margin-top:2px">${fmtDMY(p.permZero)}</div>
+                  <div style="font-size:14px;font-weight:600;color:var(--success);margin-top:2px">${fmtDMY(p.permZero)}${(() => { if (!p.permZero) return ''; const t = new Date(); t.setHours(0,0,0,0); const d = new Date(p.permZero); d.setHours(0,0,0,0); const n = Math.max(0, Math.round((d - t) / 86400000)); return ` <span style="font-weight:400;color:var(--text-dim)">(${n} day${n === 1 ? '' : 's'})</span>`; })()}</div>
                 </div>
                 <div style="font-size:20px">🟢</div>
               </div>
