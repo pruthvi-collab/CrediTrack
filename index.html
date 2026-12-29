@@ -262,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v125";
+    const APP_VERSION = "v126";
 
     // ===== In-app toast (replaces native alert() for confirmations) =====
     // A browser alert() always renders as the OS dialog ("<origin> says …") and
@@ -4060,11 +4060,14 @@
             g.items.forEach((it, i) => {
               const borderBot = i < g.items.length - 1 ? "border-bottom:1px solid var(--border);" : "";
               const dateStr = it.renewStart.toLocaleDateString("en-IN", { weekday: "short", day: "2-digit", month: "short" });
+              const cyChip = it.cycleNum > 1
+                ? ` <span style="font-size:9px;color:#f59e0b;font-weight:700;background:rgba(245,158,11,0.14);padding:1px 5px;border-radius:6px;white-space:nowrap">↻ R${it.cycleNum}</span>`
+                : '';
               html += `
                 <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;${borderBot}">
                   <div style="flex:1;min-width:0">
                     <div style="font-size:14px;font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${it.name}</div>
-                    <div style="font-size:11px;color:var(--text-dim);margin-top:2px">${it.planLabel} · Renews ${dateStr}</div>
+                    <div style="font-size:11px;color:var(--text-dim);margin-top:2px">${it.planLabel} · Renews ${dateStr}${cyChip}</div>
                   </div>
                   <div class="mono" style="font-size:14px;font-weight:700;color:var(--text);margin-left:12px">${fmt(it.principal)}</div>
                 </div>`;
@@ -4079,6 +4082,7 @@
           <div style="font-size:11px;color:var(--text-dim);padding:0 4px 20px;line-height:1.6">
             <strong style="color:var(--text)">Notes:</strong><br>
             · Each borrower's renewal starts the day after their current cycle's last-slot due date.<br>
+            · Chains up to 6 renewals per borrower (R1 = current cycle, R2–R6 future); widen the date range to see them. ↻ R2+ marks a future renewal.<br>
             · Assumes they renew on the SAME plan, so the amount shown is their current plan's principal.<br>
             · A renewal appears in the week that contains its renewal date (Mon-start weeks).
           </div>`;
@@ -4101,8 +4105,9 @@
       const till = tillIso ? new Date(tillIso + "T00:00:00") : from;
       till.setHours(0, 0, 0, 0);
       const msDay = 86400000;
+      const MAX_RENEWALS = 6; // chain each borrower's renewals up to 6 cycles ahead
 
-      const renewals = []; // {name, cycleEnd, renewStart, principal, planLabel}
+      const renewals = []; // {name, cycleEnd, renewStart, principal, planLabel, cycleNum}
       borrowers.filter(b => !b.weeks.every(isWeekPaid)).forEach(b => {
         // One-time borrowers (willRenew === false) don't renew → no re-lend outflow.
         if (b.willRenew === false) return;
@@ -4116,13 +4121,23 @@
         // Early renewal: cycle closes on the 2nd-to-last slot's date (1 interval
         // sooner), because the borrower pays the last two slots together then.
         const lastSlot = plan.weeks - 1 - (early ? 1 : 0);
-        const cycleEnd = new Date(anchor.getTime() + Math.max(0, lastSlot) * interval * msDay);
-        const renewStart = new Date(cycleEnd.getTime() + msDay);
-        // Keep renewals whose start date falls inside [from, till] inclusive
-        if (renewStart >= from && renewStart <= till) {
-          const label = plan.isDaily
-            ? `₹${plan.weekly}/day · ${plan.weeks}d`
-            : (b.customPlan ? `Custom · ₹${plan.weekly}/w · ${plan.weeks}w` : `₹${plan.weekly}/w · ${plan.weeks}w`);
+        const cycleEnd1 = new Date(anchor.getTime() + Math.max(0, lastSlot) * interval * msDay);
+        const label = plan.isDaily
+          ? `₹${plan.weekly}/day · ${plan.weeks}d`
+          : (b.customPlan ? `Custom · ₹${plan.weekly}/w · ${plan.weeks}w` : `₹${plan.weekly}/w · ${plan.weeks}w`);
+        // Chain up to MAX_RENEWALS consecutive renewals: the current cycle's
+        // completion (R1) plus future ones, assuming the borrower keeps renewing
+        // on the SAME plan. A fresh cycle runs cycWeeks intervals (one fewer when
+        // renewing a week early), so consecutive re-lend dates are spaced
+        // cycWeeks * interval + 1 days apart. Only those inside [from, till] are
+        // kept; later cycles sit further out, so stop once past `till`.
+        const cycWeeks = early ? plan.weeks - 1 : plan.weeks;
+        const cycPeriodDays = cycWeeks * interval + 1;
+        for (let k = 0; k < MAX_RENEWALS; k++) {
+          const renewStart = new Date(cycleEnd1.getTime() + msDay + k * cycPeriodDays * msDay);
+          if (renewStart > till) break;      // all later renewals are even later
+          if (renewStart < from) continue;   // before the window — keep chaining
+          const cycleEnd = new Date(renewStart.getTime() - msDay);
           renewals.push({
             id: b.id,
             name: b.name,
@@ -4130,6 +4145,7 @@
             renewStart,
             principal: plan.principal,
             planLabel: label,
+            cycleNum: k + 1,
           });
         }
       });
