@@ -262,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v126";
+    const APP_VERSION = "v127";
 
     // ===== In-app toast (replaces native alert() for confirmations) =====
     // A browser alert() always renders as the OS dialog ("<origin> says …") and
@@ -4081,9 +4081,10 @@
         html += `
           <div style="font-size:11px;color:var(--text-dim);padding:0 4px 20px;line-height:1.6">
             <strong style="color:var(--text)">Notes:</strong><br>
-            · Each borrower's renewal starts the day after their current cycle's last-slot due date.<br>
+            · Renewal dates follow the real payment-day schedule (same as the home screen), not a rigid week-1 anchor.<br>
             · Chains up to 6 renewals per borrower (R1 = current cycle, R2–R6 future); widen the date range to see them. ↻ R2+ marks a future renewal.<br>
-            · Assumes they renew on the SAME plan, so the amount shown is their current plan's principal.<br>
+            · Retired-plan borrowers (5000/15w, 3500/14w, 10000/15w) renew onto the equivalent current plan, so the principal, term and cadence shown are that plan's.<br>
+            · Other borrowers renew on the same plan, so the amount is their current plan's principal.<br>
             · A renewal appears in the week that contains its renewal date (Mon-start weeks).
           </div>`;
       }
@@ -4111,28 +4112,41 @@
       borrowers.filter(b => !b.weeks.every(isWeekPaid)).forEach(b => {
         // One-time borrowers (willRenew === false) don't renew → no re-lend outflow.
         if (b.willRenew === false) return;
-        const plan = getPlan(b);
-        if (!plan || plan.weeks <= 0) return;
-        const interval = slotIntervalDays(b);
-        const w1 = b.weeks[0];
+        const curPlan = getPlan(b);
+        if (!curPlan || curPlan.weeks <= 0) return;
+        // Retired-plan borrowers renew onto the EQUIVALENT current plan (same
+        // mapping the Renew picker uses), so the re-lend principal, cycle length
+        // and cadence all follow that plan — not their old retired terms.
+        const renewKey = RENEW_RETIRED_MAP[String(b.plan)];
+        const renewPlan = (renewKey && PLANS[renewKey]) ? PLANS[renewKey] : curPlan;
+        const curInterval = slotIntervalDays(b);
+        const renewInterval = renewPlan.isDaily ? 1 : 7;
         const anchorIso = getScheduleAnchorIso(b);
         const anchor = new Date(anchorIso);
         anchor.setHours(0, 0, 0, 0);
-        // Early renewal: cycle closes on the 2nd-to-last slot's date (1 interval
-        // sooner), because the borrower pays the last two slots together then.
-        const lastSlot = plan.weeks - 1 - (early ? 1 : 0);
-        const cycleEnd1 = new Date(anchor.getTime() + Math.max(0, lastSlot) * interval * msDay);
-        const label = plan.isDaily
-          ? `₹${plan.weekly}/day · ${plan.weeks}d`
-          : (b.customPlan ? `Custom · ₹${plan.weekly}/w · ${plan.weeks}w` : `₹${plan.weekly}/w · ${plan.weeks}w`);
+        const paidSlots = b.weeks.filter(isWeekPaid).length;
+        // Payment-day aware next-due for the CURRENT cycle (matches the home
+        // screen): the real next collection date, never an arrears dump.
+        let baseDue;
+        const pdDue = getNextPaymentDayDue(b);
+        if (pdDue) { baseDue = new Date(pdDue); }
+        else { baseDue = new Date(anchor.getTime() + paidSlots * curInterval * msDay); }
+        baseDue.setHours(0, 0, 0, 0);
+        // Current cycle closes on its last-slot date (one slot sooner when the
+        // borrower renews a week early), placed on the real payment-day cadence.
+        const curLastSlot = curPlan.weeks - 1 - (early ? 1 : 0);
+        const cycleEnd1 = new Date(baseDue.getTime() + (curLastSlot - paidSlots) * curInterval * msDay);
+        const label = renewPlan.isDaily
+          ? `₹${renewPlan.weekly}/day · ${renewPlan.weeks}d`
+          : ((renewPlan === curPlan && b.customPlan) ? `Custom · ₹${renewPlan.weekly}/w · ${renewPlan.weeks}w` : `₹${renewPlan.weekly}/w · ${renewPlan.weeks}w`);
         // Chain up to MAX_RENEWALS consecutive renewals: the current cycle's
-        // completion (R1) plus future ones, assuming the borrower keeps renewing
-        // on the SAME plan. A fresh cycle runs cycWeeks intervals (one fewer when
-        // renewing a week early), so consecutive re-lend dates are spaced
-        // cycWeeks * interval + 1 days apart. Only those inside [from, till] are
-        // kept; later cycles sit further out, so stop once past `till`.
-        const cycWeeks = early ? plan.weeks - 1 : plan.weeks;
-        const cycPeriodDays = cycWeeks * interval + 1;
+        // completion (R1) plus future ones. From R1 the borrower is on renewPlan,
+        // so later cycles run renewPlan's length — a fresh cycle is cycWeeks
+        // intervals (one fewer renewing a week early), spacing consecutive re-lend
+        // dates cycWeeks * renewInterval + 1 days apart. Only those inside
+        // [from, till] are kept; later cycles sit further out, so stop past `till`.
+        const cycWeeks = early ? renewPlan.weeks - 1 : renewPlan.weeks;
+        const cycPeriodDays = cycWeeks * renewInterval + 1;
         for (let k = 0; k < MAX_RENEWALS; k++) {
           const renewStart = new Date(cycleEnd1.getTime() + msDay + k * cycPeriodDays * msDay);
           if (renewStart > till) break;      // all later renewals are even later
@@ -4143,7 +4157,7 @@
             name: b.name,
             cycleEnd,
             renewStart,
-            principal: plan.principal,
+            principal: renewPlan.principal,
             planLabel: label,
             cycleNum: k + 1,
           });
