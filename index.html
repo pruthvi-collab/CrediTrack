@@ -262,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v121";
+    const APP_VERSION = "v123";
 
     // ===== In-app toast (replaces native alert() for confirmations) =====
     // A browser alert() always renders as the OS dialog ("<origin> says …") and
@@ -277,6 +277,34 @@
       clearTimeout(el._t);
       const dur = Math.min(6000, Math.max(2600, message.length * 55));
       el._t = setTimeout(() => { el.style.opacity = "0"; el.style.transform = "translateX(-50%) translateY(8px)"; }, dur);
+    }
+
+    // In-app confirm modal (replaces native confirm(), which shows "<origin> says").
+    // Returns a Promise<boolean>; resolves true on OK, false on Cancel / backdrop tap.
+    function showConfirm(message, opts) {
+      opts = opts || {};
+      return new Promise(resolve => {
+        const ov = document.createElement("div");
+        ov.style.cssText = "position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;padding:24px;opacity:0;transition:opacity 0.15s ease";
+        const okColor = opts.danger ? "var(--danger)" : "var(--accent)";
+        const safe = String(message == null ? "" : message).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        const card = document.createElement("div");
+        card.style.cssText = "background:var(--card);border:1px solid var(--border);border-radius:16px;max-width:420px;width:100%;padding:22px;box-shadow:0 12px 48px rgba(0,0,0,0.5);transform:translateY(10px);transition:transform 0.15s ease;max-height:80vh;overflow-y:auto";
+        card.innerHTML =
+          '<div style="font-size:14px;color:var(--text);line-height:1.5;white-space:pre-line;margin-bottom:20px">' + safe + '</div>' +
+          '<div style="display:flex;gap:10px;justify-content:flex-end">' +
+          '<button id="__cf_cancel" style="background:var(--card-alt);color:var(--text-dim);border:none;border-radius:10px;padding:10px 18px;font-size:14px;font-weight:600;cursor:pointer;font-family:\'DM Sans\',sans-serif">' + (opts.cancelText || "Cancel") + '</button>' +
+          '<button id="__cf_ok" style="background:' + okColor + ';color:var(--fab-text);border:none;border-radius:10px;padding:10px 18px;font-size:14px;font-weight:700;cursor:pointer;font-family:\'DM Sans\',sans-serif">' + (opts.okText || "OK") + '</button>' +
+          '</div>';
+        ov.appendChild(card);
+        document.body.appendChild(ov);
+        requestAnimationFrame(() => { ov.style.opacity = "1"; card.style.transform = "translateY(0)"; });
+        let done = false;
+        const close = (val) => { if (done) return; done = true; ov.style.opacity = "0"; setTimeout(() => ov.remove(), 150); resolve(val); };
+        card.querySelector("#__cf_ok").onclick = () => close(true);
+        card.querySelector("#__cf_cancel").onclick = () => close(false);
+        ov.onclick = (e) => { if (e.target === ov) close(false); };
+      });
     }
 
     // ===== DATA & STATE =====
@@ -673,10 +701,10 @@
     }
 
     // Mark the next unpaid day for every active daily borrower with today's date — no prior selection needed.
-    function markAllDailyPaid() {
+    async function markAllDailyPaid() {
       const dailyActive = borrowers.filter(b => isBorrowerDaily(b) && !b.weeks.every(isWeekPaid));
       if (dailyActive.length === 0) return;
-      if (!confirm(`Mark today's day paid for all ${dailyActive.length} daily borrower${dailyActive.length === 1 ? '' : 's'}?`)) return;
+      if (!(await showConfirm(`Mark today's day paid for all ${dailyActive.length} daily borrower${dailyActive.length === 1 ? '' : 's'}?`, { okText: "Mark paid" }))) return;
       const nowIso = new Date().toISOString();
       dailyActive.forEach(b => {
         const idx = b.weeks.findIndex(w => !isWeekPaid(w));
@@ -846,8 +874,8 @@
       pinError = "";
       render();
     }
-    function confirmRemovePIN() {
-      if (confirm("Remove PIN lock? The app will no longer be protected.")) {
+    async function confirmRemovePIN() {
+      if (await showConfirm("Remove PIN lock? The app will no longer be protected.", { danger: true, okText: "Remove PIN" })) {
         removePIN();
         showToast("PIN removed", "info");
         render();
@@ -1045,11 +1073,11 @@
 
     // Skip = pause the schedule by 1 week. All future unpaid weeks' expected dates
     // shift forward by 7 days. No week is renumbered. Borrower still owes the full plan amount.
-    function skipOneWeek(borrowerId, event) {
+    async function skipOneWeek(borrowerId, event) {
       if (event) event.stopPropagation();
       const b = borrowers.find(x => x.id === borrowerId);
       if (!b) return;
-      if (!confirm(`Pause ${b.name}'s schedule by 1 week?\n\nThe next expected payment will shift forward by 7 days. No week gets renumbered.`)) return;
+      if (!(await showConfirm(`Pause ${b.name}'s schedule by 1 week?\n\nThe next expected payment will shift forward by 7 days. No week gets renumbered.`, { okText: "Pause 1 week" }))) return;
       b.skipCount = (b.skipCount || 0) + 1;
       saveData();
       render();
@@ -1213,12 +1241,12 @@
       const file = event.target.files[0];
       if (!file) return;
       const reader = new FileReader();
-      reader.onload = (e) => {
+      reader.onload = async (e) => {
         try {
           const data = JSON.parse(e.target.result);
           const imported = data.borrowers || data; // accept raw array too
           if (!Array.isArray(imported)) throw new Error("Invalid format");
-          if (!confirm(`Import ${imported.length} borrower(s)? This will REPLACE your current data.`)) return;
+          if (!(await showConfirm(`Import ${imported.length} borrower(s)? This will REPLACE your current data.`, { danger: true, okText: "Import & replace" }))) return;
           borrowers = imported;
           saveData();
           render();
@@ -1231,13 +1259,13 @@
       event.target.value = ""; // reset so same file can be re-selected
     }
 
-    function deleteBorrower(id) {
+    async function deleteBorrower(id) {
       const b = borrowers.find(x => x.id === id);
       if (!b) return;
       const paid = b.weeks.filter(isWeekPaid).length;
       const received = calcReceived(b);
       const msg = `Are you sure you want to permanently delete "${b.name}"?\n\n${paid} week${paid === 1 ? '' : 's'} paid · ₹${received.toLocaleString("en-IN")} received\n\nThis action cannot be undone.`;
-      if (!confirm(msg)) {
+      if (!(await showConfirm(msg, { danger: true, okText: "Delete" }))) {
         confirmDeleteId = null;
         render();
         return;
@@ -1386,11 +1414,11 @@
         return JSON.parse(localStorage.getItem("creditrack-backups") || "[]");
       } catch (e) { return []; }
     }
-    function restoreBackup(id) {
+    async function restoreBackup(id) {
       const history = getBackupHistory();
       const snap = history.find(h => h.id === id);
       if (!snap) return;
-      if (!confirm(`Restore backup from ${fmtDate(snap.createdAt)} with ${snap.count} borrower(s)? This will REPLACE your current data.`)) return;
+      if (!(await showConfirm(`Restore backup from ${fmtDate(snap.createdAt)} with ${snap.count} borrower(s)? This will REPLACE your current data.`, { danger: true, okText: "Restore" }))) return;
       try {
         const parsed = JSON.parse(snap.data);
         borrowers = parsed.borrowers || parsed;
@@ -1401,9 +1429,9 @@
         showToast("Restore failed: " + err.message, "error");
       }
     }
-    function deleteBackup(id, event) {
+    async function deleteBackup(id, event) {
       if (event) event.stopPropagation();
-      if (!confirm("Delete this backup snapshot?")) return;
+      if (!(await showConfirm("Delete this backup snapshot?", { danger: true, okText: "Delete" }))) return;
       let history = getBackupHistory();
       history = history.filter(h => h.id !== id);
       try { localStorage.setItem("creditrack-backups", JSON.stringify(history)); } catch (e) {}
@@ -1417,14 +1445,18 @@
     let renewingId = null;
     let renewPlan = 5000; // default
 
+    // Retired plans are no longer offered on renewal; map them to their nearest
+    // current equivalent so a borrower on an old plan still defaults to a valid card.
+    const RENEW_RETIRED_MAP = { "5000": "5000_10", "3500": "5000_10", "10000": "10000_10" };
     function askRenew(id) {
       renewingId = id;
       const b = borrowers.find(x => x.id === id);
-      // Default the plan picker to the borrower's current plan (if it's a built-in)
-      if (b && PLANS[b.plan]) {
+      // Default the plan picker to the borrower's current plan (if it's a built-in
+      // and still offered); otherwise fall back to the nearest current plan.
+      if (b && PLANS[b.plan] && !RENEW_RETIRED_MAP[String(b.plan)]) {
         renewPlan = b.plan;
       } else {
-        renewPlan = 5000;
+        renewPlan = (b && RENEW_RETIRED_MAP[String(b.plan)]) || "5000_10";
       }
       // Reset custom fields when opening the renew screen so old input doesn't leak in
       customPrincipal = "";
@@ -1452,7 +1484,7 @@
       render();
     }
 
-    function confirmRenew() {
+    async function confirmRenew() {
       const id = renewingId;
       const oldB = borrowers.find(x => x.id === id);
       if (!oldB) { renewingId = null; return; }
@@ -1499,7 +1531,7 @@
         `Continue?`;
       const effectiveMsg = isCompletedLoan ? completedMsg : msg;
 
-      if (!confirm(effectiveMsg)) return;
+      if (!(await showConfirm(effectiveMsg, { okText: "Renew" }))) return;
       renewBorrower(id, renewPlan, customPlanForBorrower);
     }
 
@@ -5251,8 +5283,9 @@ const anchorISO = getScheduleAnchorIso(b);
         newPlanObj = PLANS[renewPlan];
       }
 
-      // Built-in plan options
-      const planKeys = ["20000_10", 10000, "10000_10", 5000, "5000_10", 3500, "1000_daily"];
+      // Built-in plan options — retired plans (5000/15w, 10000/15w, 3500/14w)
+      // are no longer offered for new/renewed loans (still honored for existing).
+      const planKeys = ["20000_10", "10000_10", "5000_10", "1000_daily"];
 
       let html = `
         <div class="fade-in">
