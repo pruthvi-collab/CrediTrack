@@ -262,7 +262,22 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v116";
+    const APP_VERSION = "v120";
+
+    // ===== In-app toast (replaces native alert() for confirmations) =====
+    // A browser alert() always renders as the OS dialog ("<origin> says …") and
+    // can't be styled; this shows an in-app message instead.
+    function showToast(message, type) {
+      let el = document.getElementById("app-toast");
+      if (!el) { el = document.createElement("div"); el.id = "app-toast"; document.body.appendChild(el); }
+      const accent = type === "error" ? "var(--danger)" : (type === "info" ? "var(--text-dim)" : "var(--accent)");
+      el.style.cssText = "position:fixed;left:50%;bottom:32px;transform:translateX(-50%) translateY(8px);max-width:88%;z-index:99999;background:var(--card);border:1px solid var(--border);border-left:4px solid " + accent + ";border-radius:12px;padding:13px 18px;color:var(--text);font-size:14px;font-family:'DM Sans',sans-serif;line-height:1.45;white-space:pre-line;box-shadow:0 8px 32px rgba(0,0,0,0.45);opacity:0;transition:opacity 0.2s ease, transform 0.2s ease;pointer-events:none";
+      el.textContent = message;
+      requestAnimationFrame(() => { el.style.opacity = "1"; el.style.transform = "translateX(-50%) translateY(0)"; });
+      clearTimeout(el._t);
+      const dur = Math.min(6000, Math.max(2600, message.length * 55));
+      el._t = setTimeout(() => { el.style.opacity = "0"; el.style.transform = "translateX(-50%) translateY(8px)"; }, dur);
+    }
 
     // ===== DATA & STATE =====
     // principal = amount lent, total = amount collected from weekly payments, profit = total - principal
@@ -789,7 +804,7 @@
             pinTempNew = "";
             pinStage = "enter";
             currentView = "menu";
-            alert("PIN set successfully!");
+            showToast("✓ PIN set", "success");
             render();
           } else {
             pinError = "PINs don't match, start over";
@@ -834,7 +849,7 @@
     function confirmRemovePIN() {
       if (confirm("Remove PIN lock? The app will no longer be protected.")) {
         removePIN();
-        alert("PIN removed.");
+        showToast("PIN removed", "info");
         render();
       }
     }
@@ -946,10 +961,10 @@
         const weekly = Number(wEl?.value);
         const weeks = Number(nEl?.value);
         const finalWeekly = fEl?.value ? Number(fEl.value) : 0;
-        if (!principal || principal <= 0) { alert("Enter a valid principal amount"); return; }
-        if (!weekly || weekly <= 0) { alert("Enter a valid weekly amount"); return; }
-        if (!weeks || weeks <= 0 || weeks > 52) { alert("Enter a valid number of weeks (1-52)"); return; }
-        if (fEl?.value && (finalWeekly <= 0)) { alert("Enter a valid final week amount"); return; }
+        if (!principal || principal <= 0) { showToast("Enter a valid principal amount", "error"); return; }
+        if (!weekly || weekly <= 0) { showToast("Enter a valid weekly amount", "error"); return; }
+        if (!weeks || weeks <= 0 || weeks > 52) { showToast("Enter a valid number of weeks (1-52)", "error"); return; }
+        if (fEl?.value && (finalWeekly <= 0)) { showToast("Enter a valid final week amount", "error"); return; }
 
         // Build weeklyAmounts array if final week differs
         let weeklyAmounts = null;
@@ -1149,7 +1164,7 @@
           await writable.write(json);
           await writable.close();
 
-          alert(`Backup saved as:\n${filename}\n\nIn your chosen folder.`);
+          showToast("✓ Backup saved\n" + filename, "success");
           return;
         } catch (err) {
           if (err.name === "AbortError") return; // user cancelled
@@ -1187,7 +1202,7 @@
 
     async function changeExportFolder() {
       await clearDirHandle();
-      alert("Backup folder cleared. You'll be asked to pick a new folder on your next Backup.");
+      showToast("Backup folder cleared — you'll pick a new one on next backup", "info");
     }
 
     function triggerImport() {
@@ -1207,9 +1222,9 @@
           borrowers = imported;
           saveData();
           render();
-          alert("Import successful!");
+          showToast("✓ Import successful", "success");
         } catch (err) {
-          alert("Import failed: " + err.message);
+          showToast("Import failed: " + err.message, "error");
         }
       };
       reader.readAsText(file);
@@ -1380,10 +1395,10 @@
         const parsed = JSON.parse(snap.data);
         borrowers = parsed.borrowers || parsed;
         saveData();
-        alert("Restored successfully!");
+        showToast("✓ Restored successfully", "success");
         goHome();
       } catch (err) {
-        alert("Restore failed: " + err.message);
+        showToast("Restore failed: " + err.message, "error");
       }
     }
     function deleteBackup(id, event) {
@@ -1455,7 +1470,7 @@
         const cn = parseInt(customWeeks, 10) || 0;
         const cf = parseInt(customFinalWeekly, 10) || 0;
         if (cp <= 0 || cw <= 0 || cn <= 0) {
-          alert("Please fill in principal, weekly amount, and number of weeks for the custom plan.");
+          showToast("Fill in principal, weekly amount, and weeks for the custom plan", "error");
           return;
         }
         const weeklyAmounts = cf > 0 ? Array(cn - 1).fill(cw).concat([cf]) : null;
@@ -2808,7 +2823,6 @@
       // here even though existing borrowers may still be on them.
       const planRates = [
         { key: "20000_10", label: "₹20,000/week × 10 weeks", plan: PLANS["20000_10"] },
-        { key: "10000", label: "₹10,000/week × 15w", plan: PLANS[10000] },
         { key: "10000_10", label: "₹10,000/week × 10 weeks", plan: PLANS["10000_10"] },
         { key: "5000_10", label: "₹5,000/week × 10 weeks",  plan: PLANS["5000_10"] },
         { key: "1000_daily",  label: "₹1,000/day × 100 days",  plan: PLANS["1000_daily"] },
@@ -3453,9 +3467,11 @@
 
         b.weeks.forEach(w => {
           if (!isWeekPaid(w)) return;
+          // Bucket by LOCAL month so a payment logged late-night IST lands in the
+          // same month the card shows it (card dates are local since v97).
           const d = new Date(getWeekDate(w));
-          const y = d.getUTCFullYear();
-          const m = d.getUTCMonth();
+          const y = d.getFullYear();
+          const m = d.getMonth();
           const key = `${y}-${String(m + 1).padStart(2, "0")}`;
           buckets[key] = (buckets[key] || 0) + profitPerWeek;
         });
@@ -3464,10 +3480,10 @@
       const keys = Object.keys(buckets).sort();
       return keys.map(k => {
         const [y, m] = k.split("-").map(Number);
-        const date = new Date(Date.UTC(y, m - 1, 1));
+        const date = new Date(y, m - 1, 1);
         return {
           key: k,
-          label: date.toLocaleDateString("en-IN", { month: "short", year: "numeric", timeZone: "UTC" }),
+          label: date.toLocaleDateString("en-IN", { month: "short", year: "numeric" }),
           profit: buckets[k],
         };
       });
@@ -3478,11 +3494,12 @@
     function getProjectedMonthlyProfitShare(monthsAhead) {
       const buckets = {}; // "YYYY-MM" → profit total
       const now = new Date();
-      const currentY = now.getUTCFullYear();
-      const currentM = now.getUTCMonth();
+      // Local month boundaries (consistent with getMonthlyProfitShare).
+      const currentY = now.getFullYear();
+      const currentM = now.getMonth();
       // Allow projections starting from the current month (in case there are remaining weeks due this month)
-      const startBoundary = new Date(Date.UTC(currentY, currentM, 1));
-      const endBoundary = new Date(Date.UTC(currentY, currentM + monthsAhead + 1, 1));
+      const startBoundary = new Date(currentY, currentM, 1);
+      const endBoundary = new Date(currentY, currentM + monthsAhead + 1, 1);
 
       borrowers.forEach(b => {
         const plan = getPlan(b);
@@ -3514,8 +3531,8 @@
           const dueDate = new Date(anchor);
           dueDate.setUTCDate(anchor.getUTCDate() + (i + offsetSlots + skipCount) * interval);
           if (dueDate < startBoundary || dueDate >= endBoundary) continue;
-          const y = dueDate.getUTCFullYear();
-          const m = dueDate.getUTCMonth();
+          const y = dueDate.getFullYear();
+          const m = dueDate.getMonth();
           const key = `${y}-${String(m + 1).padStart(2, "0")}`;
           buckets[key] = (buckets[key] || 0) + profitPerWeek;
         }
@@ -3524,11 +3541,11 @@
       // Build a continuous list of months from current to current + monthsAhead
       const result = [];
       for (let i = 0; i <= monthsAhead; i++) {
-        const date = new Date(Date.UTC(currentY, currentM + i, 1));
-        const key = `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+        const date = new Date(currentY, currentM + i, 1);
+        const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
         result.push({
           key,
-          label: date.toLocaleDateString("en-IN", { month: "short", year: "numeric", timeZone: "UTC" }),
+          label: date.toLocaleDateString("en-IN", { month: "short", year: "numeric" }),
           profit: buckets[key] || 0,
           isCurrent: i === 0,
         });
@@ -4441,8 +4458,8 @@ const anchorISO = getScheduleAnchorIso(b);
           <div style="background:var(--card);border-radius:14px;border:1px solid var(--border);padding:16px;margin-bottom:20px">
             <div style="font-size:14px;font-weight:600;color:var(--text);margin-bottom:12px">Cumulative Net Outflow</div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
-              <div class="stat-card"><div class="stat-label">Current</div><div class="stat-value" style="color:${p.currentNetOutflow > 0 ? 'var(--warn)' : 'var(--success)'}">${fmt(p.currentNetOutflow)}</div></div>
-              <div class="stat-card"><div class="stat-label">Status</div><div class="stat-value" style="font-size:13px;color:${p.currentNetOutflow <= 0 ? 'var(--success)' : 'var(--warn)'}">${p.currentNetOutflow <= 0 ? '✓ Green now' : 'In the red'}</div></div>
+              <div class="stat-card"><div class="stat-label">Current</div><div class="stat-value" style="color:${p.currentNetOutflow > 0 ? 'var(--danger)' : 'var(--success)'}">${fmt(p.currentNetOutflow)}</div></div>
+              <div class="stat-card"><div class="stat-label">Status</div><div class="stat-value" style="font-size:13px;color:${p.currentNetOutflow <= 0 ? 'var(--success)' : 'var(--danger)'}">${p.currentNetOutflow <= 0 ? '✓ Green now' : 'In the red'}</div></div>
             </div>
             <div style="display:flex;flex-direction:column;gap:8px">
               <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;background:var(--card-alt);border-radius:10px">
@@ -4479,7 +4496,7 @@ const anchorISO = getScheduleAnchorIso(b);
 
       p.rows.forEach((r, idx) => {
         const bg = idx % 2 === 0 ? 'transparent' : 'rgba(255,255,255,0.02)';
-        const cumColor = r.cumNetOutflow === null ? 'var(--text-dim)' : (r.cumNetOutflow <= 0 ? 'var(--success)' : 'var(--warn)');
+        const cumColor = r.cumNetOutflow === null ? 'var(--text-dim)' : (r.cumNetOutflow <= 0 ? 'var(--success)' : 'var(--danger)');
         const cumText = r.cumNetOutflow === null ? '—' : fmt(Math.round(r.cumNetOutflow));
         html += `
                   <tr style="background:${bg}">
