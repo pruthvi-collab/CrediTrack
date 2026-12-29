@@ -262,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v124";
+    const APP_VERSION = "v125";
 
     // ===== In-app toast (replaces native alert() for confirmations) =====
     // A browser alert() always renders as the OS dialog ("<origin> says …") and
@@ -4593,32 +4593,40 @@ const anchorISO = getScheduleAnchorIso(b);
         const remaining = normalTotal - paidAmount;
 
         // ---- Current cycle ----
+        // Schedule remaining slots on the REAL next-due cadence (payment-day
+        // aware when a payment day is set), exactly like the home screen. Slots
+        // whose real date is already in the past fall on di < 0 and drop out
+        // naturally — we do NOT collapse arrears onto today, so the planner's
+        // "collected today" agrees with the home screen's "today's due".
+        let baseDue;
+        const pdDue = getNextPaymentDayDue(b);
+        if (pdDue) { baseDue = new Date(pdDue); }
+        else { baseDue = new Date(anchor.getTime() + paidSlots * interval * msDay); }
+        baseDue.setHours(0, 0, 0, 0);
+        const slotDate = (i) => new Date(baseDue.getTime() + (i - paidSlots) * interval * msDay);
         if (early) {
           const lastEarlySlot = plan.weeks - 2;
           let regPaid = 0;
           for (let i = paidSlots; i < lastEarlySlot; i++) {
-            const due = new Date(anchor.getTime() + i * interval * msDay);
+            const due = slotDate(i);
             if (due >= END) break;
-            const pay = due < today ? new Date(today) : due;
-            const di = Math.floor((pay - today) / msDay);
+            const di = Math.floor((due - today) / msDay);
             if (di >= 0 && di < dailyIn.length) dailyIn[di] += plan.weekly;
             regPaid += plan.weekly;
           }
           if (lastEarlySlot >= paidSlots) {
-            const due = new Date(anchor.getTime() + lastEarlySlot * interval * msDay);
+            const due = slotDate(lastEarlySlot);
             if (due < END) {
-              const pay = due < today ? new Date(today) : due;
-              const di = Math.floor((pay - today) / msDay);
+              const di = Math.floor((due - today) / msDay);
               const lump = remaining - regPaid;
               if (di >= 0 && di < dailyIn.length) dailyIn[di] += lump;
             }
           }
         } else {
           for (let i = paidSlots; i < plan.weeks; i++) {
-            const due = new Date(anchor.getTime() + i * interval * msDay);
+            const due = slotDate(i);
             if (due >= END) break;
-            const pay = due < today ? new Date(today) : due;
-            const di = Math.floor((pay - today) / msDay);
+            const di = Math.floor((due - today) / msDay);
             if (di >= 0 && di < dailyIn.length) dailyIn[di] += getBorrowerWeekAmount(b, i);
           }
         }
@@ -4627,7 +4635,7 @@ const anchorISO = getScheduleAnchorIso(b);
         // One-time borrowers (willRenew === false) don't renew: no future
         // re-lend (outflow) and no future repayments (inflow) beyond this cycle.
         const cycWeeks = early ? plan.weeks - 1 : plan.weeks;
-        const currentLast = new Date(anchor.getTime() + (cycWeeks - 1) * interval * msDay);
+        const currentLast = slotDate(cycWeeks - 1);
         let cs = new Date(Math.max(currentLast.getTime(), today.getTime() - msDay) + msDay);
         let safety = (b.willRenew === false) ? 0 : 60; // bound cycles per borrower; 0 = no renewal
         while (cs < END && safety-- > 0) {
