@@ -262,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v127";
+    const APP_VERSION = "v128";
 
     // ===== In-app toast (replaces native alert() for confirmations) =====
     // A browser alert() always renders as the OS dialog ("<origin> says …") and
@@ -4316,15 +4316,26 @@ const anchorISO = getScheduleAnchorIso(b);
         anchor.setHours(0, 0, 0, 0);
         const paidSlots = b.weeks.filter(isWeekPaid).length;
 
-        // 1) Remaining slots in current cycle — book each on its ORIGINAL due date.
-        // Overdue slots (due in a past month) are skipped from monthly buckets.
+        // Payment-day aware next-due for the current cycle (matches the home
+        // screen, Withdrawal Planner and Cash Forecast): the real next collection
+        // date, so remaining slots fall on the actual schedule and genuinely
+        // overdue slots land on past dates instead of being dumped onto today.
+        let baseDue;
+        const pdDue = getNextPaymentDayDue(b);
+        if (pdDue) { baseDue = new Date(pdDue); }
+        else { baseDue = new Date(anchor.getTime() + paidSlots * interval * msDay); }
+        baseDue.setHours(0, 0, 0, 0);
+        const slotDate = (i) => new Date(baseDue.getTime() + (i - paidSlots) * interval * msDay);
+
+        // 1) Remaining slots in current cycle — book each on its REAL due date.
+        // Overdue slots (due in a past month / before today) drop out naturally.
         // Current-month profit is handled separately below (via Cash Flow functions).
         // Early: the last two slots are paid together on the 2nd-to-last slot's date.
         const eLast = plan.weeks - 2; // 0-indexed 2nd-to-last slot
         const useEarly = early && plan.weeks >= 2 && eLast >= paidSlots;
         for (let i = paidSlots; i < plan.weeks; i++) {
           if (useEarly && i > eLast) continue; // folded into the lump at eLast
-          const due = new Date(anchor.getTime() + i * interval * msDay);
+          const due = slotDate(i);
           if (due >= endBoundary) break;
           let amt = getBorrowerWeekAmount(b, i);
           let prof = profitPerSlot;
@@ -4336,9 +4347,8 @@ const anchorISO = getScheduleAnchorIso(b);
             months[k].profit += prof;
             months[k].inflow += amt;
           }
-          // Cumulative Net Outflow tracking (overdue cash parked on today).
-          const payDate = due < today ? new Date(today) : due;
-          const dayIdx = Math.floor((payDate - today) / msDay);
+          // Cumulative Net Outflow tracking (real dates; overdue slots drop out).
+          const dayIdx = Math.floor((due - today) / msDay);
           if (dayIdx >= 0 && dayIdx < dailyIn.length) dailyIn[dayIdx] += amt;
         }
 
@@ -4353,8 +4363,9 @@ const anchorISO = getScheduleAnchorIso(b);
         const useEarlyR = early && renewedPlan.weeks >= 2;
 
         // Current cycle closes on its last payment date: early = 2nd-to-last slot.
+        // Payment-day aligned, so the first renewal chains from the real date.
         const curLastIdx = useEarly ? eLast : (plan.weeks - 1);
-        const lastSlot = new Date(anchor.getTime() + curLastIdx * interval * msDay);
+        const lastSlot = slotDate(curLastIdx);
         let cycleStart = new Date(Math.max(lastSlot.getTime(), today.getTime() - msDay) + msDay);
         while (b.willRenew !== false && cycleStart < endBoundary) {
           // Outflow on renewal day (uses renewed plan's principal)
