@@ -262,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v129";
+    const APP_VERSION = "v130";
 
     // ===== In-app toast (replaces native alert() for confirmations) =====
     // A browser alert() always renders as the OS dialog ("<origin> says …") and
@@ -744,6 +744,57 @@
       try {
         localStorage.setItem("weekly-payments-logbook", JSON.stringify(borrowers));
       } catch (e) {}
+      // Mark this as the latest local edit and push to the cloud (if signed in).
+      ctSetLocalEdit(Date.now());
+      try { if (window.CTSync && window.CTSync.pushSoon) window.CTSync.pushSoon(); } catch (e) {}
+    }
+
+    // ===== CLOUD SYNC BRIDGE (talks to the Firebase module at the bottom) =====
+    // The sync layer is a separate ES module (at the bottom of the page) so it can
+    // import the Firebase SDK. It calls these window.* hooks; no Firebase here.
+    let syncState = { available: false, signedIn: false, email: "", lastSync: 0, busy: false, error: null };
+
+    function ctLocalEdit() {
+      try { return parseInt(localStorage.getItem("creditrack-sync-local-edit") || "0", 10) || 0; } catch (e) { return 0; }
+    }
+    function ctSetLocalEdit(ts) {
+      try { localStorage.setItem("creditrack-sync-local-edit", String(ts)); } catch (e) {}
+    }
+
+    // Full payload the cloud stores (just borrowers for now — settings stay local).
+    window.ctGetState = function () { return { borrowers: borrowers }; };
+    window.ctGetLocalEdit = function () { return ctLocalEdit(); };
+    // Apply a newer copy pulled from the cloud. We write localStorage directly and
+    // set local-edit to the remote timestamp so we don't bounce it back as an edit.
+    window.ctApplyRemote = function (payload, updatedAt) {
+      try {
+        borrowers = (payload && payload.borrowers) || [];
+        localStorage.setItem("weekly-payments-logbook", JSON.stringify(borrowers));
+      } catch (e) {}
+      ctSetLocalEdit(updatedAt || Date.now());
+      try { render(); } catch (e) {}
+    };
+    // Status updates from the module (sign-in state, last sync, errors).
+    window.ctSyncStatusChanged = function (s) {
+      Object.assign(syncState, s || {});
+      try { if (currentView === "menu") render(); } catch (e) {}
+    };
+
+    function ctSignIn() { try { if (window.CTSync) window.CTSync.signIn(); } catch (e) {} }
+    function ctSignOut() { try { if (window.CTSync) window.CTSync.signOut(); } catch (e) {} }
+    function ctSyncNow() {
+      try { if (window.CTSync) { syncState.busy = true; if (currentView === "menu") render(); window.CTSync.syncNow(); } } catch (e) {}
+    }
+    function fmtSyncAgo(ts) {
+      if (!ts) return "never";
+      const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
+      if (s < 10) return "just now";
+      if (s < 60) return s + "s ago";
+      const m = Math.round(s / 60);
+      if (m < 60) return m + "m ago";
+      const h = Math.round(m / 60);
+      if (h < 24) return h + "h ago";
+      return Math.round(h / 24) + "d ago";
     }
 
     // ===== THEME =====
@@ -2029,6 +2080,53 @@
         </div>`;
     }
 
+    function renderSyncCardHtml() {
+      const cloudIcon = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>`;
+      const bg = "rgba(59,130,246,0.15)", col = "#3b82f6";
+      if (!syncState.available) {
+        return `
+          <div class="card" style="opacity:0.7">
+            <div style="display:flex;align-items:center;gap:14px">
+              <div class="menu-icon" style="background:${bg};color:${col}">${cloudIcon}</div>
+              <div style="flex:1">
+                <div style="font-size:16px;font-weight:600;color:var(--text)">Cloud Sync</div>
+                <div style="font-size:12px;color:var(--text-dim);margin-top:2px">${syncState.error ? ("Unavailable · " + String(syncState.error).slice(0, 60)) : "Connecting…"}</div>
+              </div>
+            </div>
+          </div>`;
+      }
+      if (!syncState.signedIn) {
+        return `
+          <div class="card" onclick="ctSignIn()">
+            <div style="display:flex;align-items:center;gap:14px">
+              <div class="menu-icon" style="background:${bg};color:${col}">${cloudIcon}</div>
+              <div style="flex:1">
+                <div style="font-size:16px;font-weight:600;color:var(--text)">Cloud Sync</div>
+                <div style="font-size:12px;color:var(--text-dim);margin-top:2px">Sign in with Google to sync across devices</div>
+              </div>
+              <span style="color:var(--text-dim);font-size:18px">›</span>
+            </div>
+          </div>`;
+      }
+      const statusLine = syncState.busy
+        ? "Syncing…"
+        : (syncState.error ? ("Error · " + String(syncState.error).slice(0, 48)) : ("Synced " + fmtSyncAgo(syncState.lastSync)));
+      return `
+        <div class="card" style="cursor:default">
+          <div style="display:flex;align-items:center;gap:14px">
+            <div class="menu-icon" style="background:${bg};color:${col}">${cloudIcon}</div>
+            <div style="flex:1;min-width:0">
+              <div style="font-size:16px;font-weight:600;color:var(--text)">Cloud Sync</div>
+              <div style="font-size:12px;color:var(--text-dim);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${syncState.email || "Signed in"} · ${statusLine}</div>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:12px">
+            <button onclick="event.stopPropagation();ctSyncNow()" style="flex:1;background:var(--accent);color:var(--fab-text);border:none;border-radius:10px;padding:9px;font-size:13px;font-weight:600;cursor:pointer;font-family:'DM Sans',sans-serif">Sync now</button>
+            <button onclick="event.stopPropagation();ctSignOut()" style="flex:1;background:var(--card-alt);color:var(--text-dim);border:none;border-radius:10px;padding:9px;font-size:13px;font-weight:600;cursor:pointer;font-family:'DM Sans',sans-serif">Sign out</button>
+          </div>
+        </div>`;
+    }
+
     function renderMenu(app) {
       const completedCount = getCompletedBorrowers().length;
       // Only count active (not fully paid) borrowers for Lent and Received totals
@@ -2198,6 +2296,8 @@
                 <span style="color:var(--text-dim);font-size:18px">›</span>
               </div>
             </div>
+
+            ${renderSyncCardHtml()}
 
             <div class="card" onclick="toggleTheme()">
               <div style="display:flex;align-items:center;gap:14px">
@@ -5561,6 +5661,9 @@ const anchorISO = getScheduleAnchorIso(b);
 
     // ===== INIT =====
     loadData();
+    // First run after enabling sync: treat the data already on this device as a
+    // fresh edit, so a newly-linked (empty or older) cloud copy can't overwrite it.
+    if (ctLocalEdit() === 0 && borrowers.length > 0) ctSetLocalEdit(Date.now());
     render();
     runAutoBackupIfDue();
 
@@ -5626,6 +5729,137 @@ const anchorISO = getScheduleAnchorIso(b);
       }
     });
     resetIdleTimer();
+  </script>
+
+  <!-- ===== CLOUD SYNC (Firebase) — isolated ES module ===== -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+    import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
+    import { getFirestore, doc, getDoc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyCdg1AZHk_PAOsqhao0M55Rwbv8o2hUcTg",
+      authDomain: "creditrack-bc6a4.firebaseapp.com",
+      projectId: "creditrack-bc6a4",
+      storageBucket: "creditrack-bc6a4.firebasestorage.app",
+      messagingSenderId: "801906642170",
+      appId: "1:801906642170:web:a549f3a38a6fecd96e8d43"
+    };
+
+    const status = (s) => { try { if (window.ctSyncStatusChanged) window.ctSyncStatusChanged(s); } catch (e) {} };
+
+    let auth, db, provider, user = null, unsub = null, pushTimer = null;
+
+    // Stable per-device id so we can ignore the echo of our own writes.
+    let myDevice;
+    try {
+      myDevice = localStorage.getItem("creditrack-sync-device");
+      if (!myDevice) { myDevice = Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem("creditrack-sync-device", myDevice); }
+    } catch (e) { myDevice = "dev-" + Math.random().toString(36).slice(2); }
+
+    try {
+      const app = initializeApp(firebaseConfig);
+      auth = getAuth(app);
+      db = getFirestore(app);
+      provider = new GoogleAuthProvider();
+      status({ available: true, signedIn: false });
+    } catch (e) {
+      status({ available: false, error: (e && e.message) || String(e) });
+    }
+
+    const docRef = () => doc(db, "app", user.uid);
+
+    function applyRemote(d) {
+      try {
+        const payload = JSON.parse(d.payload || "{}");
+        window.ctApplyRemote(payload, d.updatedAt || Date.now());
+        status({ lastSync: Date.now(), error: null, busy: false });
+      } catch (e) { status({ busy: false, error: (e && e.message) || String(e) }); }
+    }
+
+    async function pushNow() {
+      if (!user) return;
+      try {
+        const payload = JSON.stringify(window.ctGetState ? window.ctGetState() : {});
+        const ts = window.ctGetLocalEdit ? window.ctGetLocalEdit() : Date.now();
+        status({ busy: true });
+        await setDoc(docRef(), { payload, updatedAt: ts, device: myDevice });
+        status({ busy: false, lastSync: Date.now(), error: null });
+      } catch (e) { status({ busy: false, error: (e && e.message) || String(e) }); }
+    }
+
+    function pushSoon() {
+      if (!user) return;
+      clearTimeout(pushTimer);
+      pushTimer = setTimeout(pushNow, 1500);
+    }
+
+    // Decide direction on (re)connect: newer side wins by edit timestamp.
+    async function reconcile() {
+      if (!user) return;
+      try {
+        status({ busy: true });
+        const snap = await getDoc(docRef());
+        const localTs = window.ctGetLocalEdit ? window.ctGetLocalEdit() : 0;
+        if (snap.exists()) {
+          const d = snap.data();
+          const remoteTs = d.updatedAt || 0;
+          if (remoteTs > localTs) applyRemote(d);
+          else if (localTs > remoteTs) await pushNow();
+          else status({ busy: false, lastSync: Date.now() });
+        } else {
+          await pushNow(); // seed an empty cloud from this device
+        }
+      } catch (e) { status({ busy: false, error: (e && e.message) || String(e) }); }
+    }
+
+    function listen() {
+      if (unsub) { unsub(); unsub = null; }
+      unsub = onSnapshot(docRef(), (snap) => {
+        if (!snap.exists()) return;
+        const d = snap.data();
+        if (d.device === myDevice) return; // our own write echoing back
+        const remoteTs = d.updatedAt || 0;
+        const localTs = window.ctGetLocalEdit ? window.ctGetLocalEdit() : 0;
+        if (remoteTs <= localTs) return;
+        // Don't yank the UI out from under an in-progress text entry.
+        const ae = document.activeElement;
+        if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) return;
+        applyRemote(d);
+      }, (err) => status({ error: (err && err.message) || String(err) }));
+    }
+
+    if (auth) {
+      onAuthStateChanged(auth, (u) => {
+        user = u;
+        if (u) {
+          status({ signedIn: true, email: u.email || u.displayName || "", error: null });
+          reconcile().then(listen);
+        } else {
+          if (unsub) { unsub(); unsub = null; }
+          status({ signedIn: false, email: "" });
+        }
+      });
+      // Complete a redirect-based sign-in if a popup was blocked earlier.
+      getRedirectResult(auth).catch(() => {});
+    }
+
+    window.CTSync = {
+      signIn: async () => {
+        if (!auth) return;
+        try {
+          await signInWithPopup(auth, provider);
+        } catch (e) {
+          // Popups are often blocked on mobile — fall back to redirect.
+          try { await signInWithRedirect(auth, provider); }
+          catch (e2) { status({ error: (e2 && e2.message) || String(e2) }); }
+        }
+      },
+      signOut: async () => { if (auth) { try { await signOut(auth); } catch (e) {} } },
+      pushSoon,
+      pushNow,
+      syncNow: async () => { await reconcile(); }
+    };
   </script>
 </body>
 </html>
