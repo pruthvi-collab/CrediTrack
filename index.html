@@ -262,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v136";
+    const APP_VERSION = "v137";
 
     // ===== In-app toast (replaces native alert() for confirmations) =====
     // A browser alert() always renders as the OS dialog ("<origin> says …") and
@@ -490,6 +490,17 @@
       render();
     }
 
+    // When Week 1 gets marked paid, record that payment's date as the borrower's
+    // first-week payment date (which is also the schedule anchor), so the detail
+    // field reflects reality instead of staying blank. Stored at UTC midnight —
+    // the same shape the manual date picker writes.
+    function syncFirstWeekDate(b, weekIdx, isoDate) {
+      if (!b || weekIdx !== 0 || !isoDate) return;
+      const ds = toUtcDateStr(isoDate);
+      if (!ds) return;
+      b.firstDueDate = new Date(ds + "T00:00:00.000Z").toISOString();
+    }
+
     function getOverdueStatus(b) {
       // Start the clock when EITHER Week 1 is paid OR a manual first-week due date is set.
       const hasAnchor = isWeekPaid(b.weeks[0]) || !!b.firstDueDate;
@@ -693,6 +704,7 @@
         const idx = b.weeks.findIndex(w => !isWeekPaid(w));
         if (idx === -1) return; // already complete
         b.weeks[idx] = { paid: true, date: nowIso };
+        syncFirstWeekDate(b, idx, nowIso);
         count++;
       });
       saveData();
@@ -1177,6 +1189,7 @@
       const current = b.weeks[weekIdx];
       const isPaid = isWeekPaid(current);
       b.weeks[weekIdx] = isPaid ? { paid: false, date: null } : { paid: true, date: new Date().toISOString() };
+      if (!isPaid) syncFirstWeekDate(b, weekIdx, b.weeks[weekIdx].date);
       saveData();
       render();
     }
@@ -1212,6 +1225,7 @@
       const idx = b.weeks.findIndex(w => !isWeekPaid(w));
       if (idx === -1) return;
       b.weeks[idx] = { paid: true, date: new Date().toISOString() };
+      syncFirstWeekDate(b, idx, b.weeks[idx].date);
       saveData();
       render();
     }
@@ -5335,7 +5349,7 @@ const anchorISO = getScheduleAnchorIso(b);
                 <input type="date" value="${toUtcDateStr(b.createdAt)}" onchange="updateCreditedDate('${b.id}',this.value)" style="background:var(--input-bg);border:1px solid var(--border);border-radius:6px;color:var(--accent);font-size:11px;padding:3px 6px;font-family:'DM Sans',sans-serif;outline:none" />
               </div>
               <div style="font-size:11px;color:var(--text-dim);margin-top:4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                <span>First week due</span>
+                <span>First week payment date</span>
                 <input type="date" value="${b.firstDueDate ? toUtcDateStr(b.firstDueDate) : ''}" onchange="setFirstDueDate('${b.id}',this.value)" style="background:var(--input-bg);border:1px solid var(--border);border-radius:6px;color:${b.firstDueDate ? 'var(--accent)' : 'var(--text-dim)'};font-size:11px;padding:3px 6px;font-family:'DM Sans',sans-serif;outline:none" />
                 ${b.firstDueDate ? `<button onclick="setFirstDueDate('${b.id}','')" style="background:transparent;border:none;color:var(--text-dim);font-size:11px;cursor:pointer;padding:0;text-decoration:underline">clear</button>` : '<span style="color:var(--text-dim);font-size:10px;opacity:0.7">(optional)</span>'}
               </div>
