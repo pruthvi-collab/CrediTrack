@@ -262,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v135";
+    const APP_VERSION = "v136";
 
     // ===== In-app toast (replaces native alert() for confirmations) =====
     // A browser alert() always renders as the OS dialog ("<origin> says …") and
@@ -440,7 +440,10 @@
         // Minus one day so firstDueDate itself can be the next occurrence
         ref = new Date(new Date(b.firstDueDate).getTime() - 86400000);
       } else {
-        ref = new Date(new Date(b.createdAt).getTime() - 86400000);
+        // No payments yet and no explicit first-due date: the first installment
+        // falls on the next payment day AFTER the loan starts — never on the
+        // start day itself (you don't collect a repayment the day you lend).
+        ref = new Date(b.createdAt);
       }
       // Normalise to local midnight before advancing
       const next = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate() + startOffset);
