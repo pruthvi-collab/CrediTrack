@@ -262,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v131";
+    const APP_VERSION = "v132";
 
     // ===== In-app toast (replaces native alert() for confirmations) =====
     // A browser alert() always renders as the OS dialog ("<origin> says …") and
@@ -5787,10 +5787,30 @@ const anchorISO = getScheduleAnchorIso(b);
       } catch (e) { status({ busy: false, error: (e && e.message) || String(e) }); }
     }
 
+    function localBorrowerCount() {
+      try { return ((window.ctGetState && window.ctGetState().borrowers) || []).length; } catch (e) { return 0; }
+    }
+    function remoteBorrowerCount(d) {
+      try { return (JSON.parse((d && d.payload) || "{}").borrowers || []).length; } catch (e) { return 0; }
+    }
+
     async function pushNow() {
       if (!user) return;
       try {
-        const payload = JSON.stringify(window.ctGetState ? window.ctGetState() : {});
+        const state = window.ctGetState ? window.ctGetState() : { borrowers: [] };
+        const localCount = (state.borrowers || []).length;
+        // SAFETY: never overwrite a populated cloud with an empty local state.
+        // A fresh/empty device (or a stray save) must pull, not wipe everyone's
+        // data. Re-check the cloud right before writing; if it has borrowers and
+        // we have none, pull it instead of pushing.
+        if (localCount === 0) {
+          const snap = await getDoc(docRef());
+          if (snap.exists() && remoteBorrowerCount(snap.data()) > 0) {
+            applyRemote(snap.data());
+            return;
+          }
+        }
+        const payload = JSON.stringify(state);
         const ts = window.ctGetLocalEdit ? window.ctGetLocalEdit() : Date.now();
         status({ busy: true });
         await setDoc(docRef(), { payload, updatedAt: ts, device: myDevice });
@@ -5804,21 +5824,30 @@ const anchorISO = getScheduleAnchorIso(b);
       pushTimer = setTimeout(pushNow, 1500);
     }
 
-    // Decide direction on (re)connect: newer side wins by edit timestamp.
+    // Decide direction on (re)connect. Data safety first, then newer-wins by time.
     async function reconcile() {
       if (!user) return;
       try {
         status({ busy: true });
         const snap = await getDoc(docRef());
         const localTs = window.ctGetLocalEdit ? window.ctGetLocalEdit() : 0;
+        const localCount = localBorrowerCount();
         if (snap.exists()) {
           const d = snap.data();
           const remoteTs = d.updatedAt || 0;
-          if (remoteTs > localTs) applyRemote(d);
-          else if (localTs > remoteTs) await pushNow();
-          else status({ busy: false, lastSync: Date.now() });
+          const remoteCount = remoteBorrowerCount(d);
+          // SAFETY: if this device is empty and the cloud has data, always pull —
+          // whatever the timestamps say. This is what fixes a new browser wiping
+          // the cloud on first sign-in.
+          if (localCount === 0 && remoteCount > 0) { applyRemote(d); return; }
+          if (remoteTs > localTs) { applyRemote(d); }
+          else if (localTs > remoteTs) { await pushNow(); }
+          else { status({ busy: false, lastSync: Date.now() }); }
         } else {
-          await pushNow(); // seed an empty cloud from this device
+          // Only create the cloud doc if we actually have data to seed it with —
+          // never seed an empty doc that could later look "newer" to other devices.
+          if (localCount > 0) await pushNow();
+          else status({ busy: false, lastSync: Date.now() });
         }
       } catch (e) { status({ busy: false, error: (e && e.message) || String(e) }); }
     }
