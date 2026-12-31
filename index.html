@@ -262,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v130";
+    const APP_VERSION = "v131";
 
     // ===== In-app toast (replaces native alert() for confirmations) =====
     // A browser alert() always renders as the OS dialog ("<origin> says …") and
@@ -781,7 +781,17 @@
     };
 
     function ctSignIn() { try { if (window.CTSync) window.CTSync.signIn(); } catch (e) {} }
-    function ctSignOut() { try { if (window.CTSync) window.CTSync.signOut(); } catch (e) {} }
+    async function ctSignOut() {
+      if (!window.CTSync) { showToast("Sync not ready yet", "error"); return; }
+      const ok = await showConfirm("Sign out of cloud sync on this device?", { okText: "Sign out", danger: true });
+      if (!ok) return;
+      try {
+        await window.CTSync.signOut();
+        showToast("Signed out of cloud sync", "success");
+      } catch (e) {
+        showToast("Couldn't sign out: " + ((e && e.message) || e), "error");
+      }
+    }
     function ctSyncNow() {
       try { if (window.CTSync) { syncState.busy = true; if (currentView === "menu") render(); window.CTSync.syncNow(); } } catch (e) {}
     }
@@ -5855,7 +5865,14 @@ const anchorISO = getScheduleAnchorIso(b);
           catch (e2) { status({ error: (e2 && e2.message) || String(e2) }); }
         }
       },
-      signOut: async () => { if (auth) { try { await signOut(auth); } catch (e) {} } },
+      signOut: async () => {
+        if (!auth) throw new Error("Sync not ready");
+        await signOut(auth);
+        // Reflect it immediately instead of waiting on the auth listener.
+        user = null;
+        if (unsub) { unsub(); unsub = null; }
+        status({ signedIn: false, email: "", busy: false, error: null });
+      },
       pushSoon,
       pushNow,
       syncNow: async () => { await reconcile(); }
