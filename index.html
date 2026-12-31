@@ -262,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v134";
+    const APP_VERSION = "v135";
 
     // ===== In-app toast (replaces native alert() for confirmations) =====
     // A browser alert() always renders as the OS dialog ("<origin> says …") and
@@ -5807,6 +5807,7 @@ const anchorISO = getScheduleAnchorIso(b);
       auth = getAuth(app);
       db = getFirestore(app);
       provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: "select_account" });
       status({ available: true, signedIn: false });
     } catch (e) {
       status({ available: false, error: (e && e.message) || String(e) });
@@ -5920,13 +5921,25 @@ const anchorISO = getScheduleAnchorIso(b);
 
     window.CTSync = {
       signIn: async () => {
-        if (!auth) return;
+        if (!auth) { status({ error: "Sync not ready" }); return; }
         try {
+          // Popup keeps us on this page — no navigation, so no bounce to the
+          // other app that shares this github.io domain.
           await signInWithPopup(auth, provider);
         } catch (e) {
-          // Popups are often blocked on mobile — fall back to redirect.
-          try { await signInWithRedirect(auth, provider); }
-          catch (e2) { status({ error: (e2 && e2.message) || String(e2) }); }
+          const code = (e && e.code) || "";
+          if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+            status({ error: "Sign-in cancelled" });
+            return;
+          }
+          // Only when a popup truly can't open (blocked / unsupported env) do we
+          // fall back to the redirect flow.
+          if (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment") {
+            try { await signInWithRedirect(auth, provider); }
+            catch (e2) { status({ error: (e2 && e2.message) || String(e2) }); }
+          } else {
+            status({ error: (e && e.message) || String(e) });
+          }
         }
       },
       signOut: async () => {
