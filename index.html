@@ -262,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v137";
+    const APP_VERSION = "v138";
 
     // ===== In-app toast (replaces native alert() for confirmations) =====
     // A browser alert() always renders as the OS dialog ("<origin> says …") and
@@ -692,6 +692,20 @@
     }
     function clearSelection() {
       selectedIds.clear();
+      render();
+    }
+    // Borrowers the current filter/search is actually showing that still have an
+    // unpaid slot — completed loans can't be marked paid, so they're never picked.
+    function selectableVisibleBorrowers() {
+      return getFilteredBorrowers().filter(b => !b.weeks.every(isWeekPaid));
+    }
+    // Select-all toggle: selects everything the current filter shows, and
+    // deselects them again once they're all picked.
+    function selectAllVisible() {
+      const list = selectableVisibleBorrowers();
+      if (list.length === 0) return;
+      const allPicked = list.every(b => selectedIds.has(b.id));
+      list.forEach(b => allPicked ? selectedIds.delete(b.id) : selectedIds.add(b.id));
       render();
     }
     function markSelectedPaid() {
@@ -5225,7 +5239,12 @@ const anchorISO = getScheduleAnchorIso(b);
       // Pre-compute selection summary so it can be shown at the top
       let selSum = 0;
       let selReady = 0;
+      let selVisibleCount = 0;
+      let allVisiblePicked = false;
       if (selectionMode) {
+        const visible = selectableVisibleBorrowers();
+        selVisibleCount = visible.length;
+        allVisiblePicked = selVisibleCount > 0 && visible.every(b => selectedIds.has(b.id));
         selectedIds.forEach(id => {
           const bb = borrowers.find(x => x.id === id);
           if (!bb) return;
@@ -5262,16 +5281,18 @@ const anchorISO = getScheduleAnchorIso(b);
       // Selection summary card — compact one-line strip at the top of selection mode
       if (selectionMode) {
         html += `
-          <div style="background:var(--card);border:1px solid var(--accent);border-radius:10px;padding:8px 12px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:10px">
+          <div style="background:var(--card);border:1px solid var(--accent);border-radius:10px;padding:8px 12px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
             <div style="min-width:0;flex:1;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap">
               <span class="mono" style="font-size:16px;font-weight:700;color:var(--accent);line-height:1">${fmt(selSum)}</span>
               <span style="font-size:11px;color:var(--text-dim);white-space:nowrap">${selReady}/${selectedIds.size} ready</span>
             </div>
-            ${selectedIds.size > 0 ? `
-              <div style="display:flex;gap:6px;flex-shrink:0">
+            <div style="display:flex;gap:6px;flex-shrink:0">
+              ${selVisibleCount > 0 ? `
+                <button onclick="selectAllVisible()" style="background:transparent;border:1px solid var(--accent);color:var(--accent);border-radius:6px;padding:5px 10px;font-size:11px;font-weight:600;cursor:pointer;font-family:'DM Sans',sans-serif;white-space:nowrap">${allVisiblePicked ? 'Deselect all' : `Select all (${selVisibleCount})`}</button>` : ''}
+              ${selectedIds.size > 0 ? `
                 <button onclick="clearSelection()" style="background:transparent;border:1px solid var(--border);color:var(--text-dim);border-radius:6px;padding:5px 10px;font-size:11px;cursor:pointer;font-family:'DM Sans',sans-serif">Clear</button>
-                <button onclick="markSelectedPaid()" style="background:var(--accent);border:none;color:var(--fab-text);border-radius:6px;padding:5px 14px;font-size:12px;font-weight:700;cursor:pointer;font-family:'DM Sans',sans-serif" ${selReady === 0 ? 'disabled style="opacity:0.5;cursor:not-allowed"' : ''}>Paid</button>
-              </div>` : ''}
+                <button onclick="markSelectedPaid()" style="background:var(--accent);border:none;color:var(--fab-text);border-radius:6px;padding:5px 14px;font-size:12px;font-weight:700;cursor:pointer;font-family:'DM Sans',sans-serif" ${selReady === 0 ? 'disabled style="opacity:0.5;cursor:not-allowed"' : ''}>Paid</button>` : ''}
+            </div>
           </div>`;
       }
 
