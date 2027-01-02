@@ -262,7 +262,7 @@
   <script>
     // ===== APP VERSION =====
     // Bump this on every build so the Menu footer shows which version is live.
-    const APP_VERSION = "v138";
+    const APP_VERSION = "v139";
 
     // ===== In-app toast (replaces native alert() for confirmations) =====
     // A browser alert() always renders as the OS dialog ("<origin> says …") and
@@ -4456,6 +4456,12 @@
       // CURRENT MONTH: match the Cash Flow screen exactly — Earned + Projected (current cycle only).
       // We overwrite months[curMonthKey].profit later; the inflow seed below is only for display.
       const curMonthKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+      // Renewal-cycle profit/inflow that lands in the CURRENT month. The override
+      // further down only covers the current cycle (Earned + Projected), so without
+      // keeping this separately the month would lose every rupee of renewal profit
+      // the moment it stops being a future month.
+      let curMonthRenewalProfit = 0;
+      let curMonthRenewalInflow = 0;
       borrowers.forEach(b => {
         const plan = getPlan(b);
         if (!plan || plan.weeks <= 0) return;
@@ -4570,9 +4576,15 @@ const anchorISO = getScheduleAnchorIso(b);
               for (let j = i + 1; j < renewedPlan.weeks; j++) { amt += renewedPlan.weekly; prof += renewedPPS; }
             }
             const k = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}`;
-            if (months[k] && k !== curMonthKey) {
-              months[k].profit += prof;
-              months[k].inflow += amt;
+            if (months[k]) {
+              if (k === curMonthKey) {
+                // Held aside and added back after the current-month override.
+                curMonthRenewalProfit += prof;
+                curMonthRenewalInflow += amt;
+              } else {
+                months[k].profit += prof;
+                months[k].inflow += amt;
+              }
             }
             const dayIdx = Math.floor((due - today) / msDay);
             if (dayIdx >= 0 && dayIdx < dailyIn.length) dailyIn[dayIdx] += amt;
@@ -4592,8 +4604,15 @@ const anchorISO = getScheduleAnchorIso(b);
         const projected = getProjectedMonthlyProfitShare(0).find(m => m.key === curMonthKey);
         const earnedProfit = earned ? earned.profit : 0;
         const projectedProfit = projected ? projected.profit : 0;
-        months[curMonthKey].profit = earnedProfit + projectedProfit;
-      } catch (e) { /* fall back to simulation value */ }
+        // Earned + current-cycle (matches Cash Flow) PLUS the renewal profit held
+        // aside above, so the current month is costed the same way as every other
+        // month in the table instead of dropping its renewals.
+        months[curMonthKey].profit = earnedProfit + projectedProfit + curMonthRenewalProfit;
+        months[curMonthKey].inflow += curMonthRenewalInflow;
+      } catch (e) {
+        // Fall back to the simulation value, still including renewal profit.
+        months[curMonthKey].profit += curMonthRenewalProfit;
+      }
 
       // Walk day-by-day: build daily balance array + capture month-end cumulative Net Outflow.
       // Then detect break-even dates with proper "permanent" semantics (never goes red again).
